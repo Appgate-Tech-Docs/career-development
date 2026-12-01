@@ -687,7 +687,10 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   }
 
   // Nivelación: la ven la persona, su líder y la administración. El par no.
-  const completas = new Set<string>([u.id, ...misReportesIds]);
+  // Sin `...` sobre el Set: Office Scripts compila a ES5 y ahí el spread solo
+  // admite arreglos («Invalid array length» en producción).
+  const completas = new Set<string>(misReportesIds);
+  completas.add(u.id);
   const nivelacion: Valor[][] = ctx.filas('Nivelacion')
     .filter((n) => texto(n.ronda_id) === ronda && NIVELES.indexOf(texto(n.nivel)) >= 0
       && (admin || completas.has(texto(n.persona_id))))
