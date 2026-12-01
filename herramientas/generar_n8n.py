@@ -110,8 +110,10 @@ nodos = [
         "text": "=Contexto de la habilidad (JSON):\n{{ JSON.stringify($json.contexto) }}",
         "options": {"systemMessage": SISTEMA},
     }),
-    nodo("Modelo Bedrock", "@n8n/n8n-nodes-langchain.lmChatAwsBedrock", 1.1, 1100, 320, {
-        "modelSource": "inferenceProfile", "model": MODELO, "options": {"temperature": 0.4, "maxTokensToSample": 1200},
+    # Sin temperature: Bedrock la rechaza para este modelo («`temperature` is
+    # deprecated for this model»). Igual que el nodo que quedó en producción.
+    nodo("Modelo Bedrock", "@n8n/n8n-nodes-langchain.lmChatAwsBedrock", 1.2, 1100, 320, {
+        "model": MODELO, "options": {},
     }, credentials={"aws": CREDENCIAL_BEDROCK}),
     nodo("Leer respuesta", "n8n-nodes-base.code", 2, 1320, 100, {"jsCode": PARSEAR}),
     nodo("Responder", "n8n-nodes-base.respondToWebhook", 1.1, 1540, 100, {

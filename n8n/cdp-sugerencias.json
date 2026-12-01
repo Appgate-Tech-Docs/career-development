@@ -140,17 +140,13 @@
     },
     {
       "parameters": {
-        "modelSource": "inferenceProfile",
         "model": "global.anthropic.claude-opus-4-8",
-        "options": {
-          "temperature": 0.4,
-          "maxTokensToSample": 1200
-        }
+        "options": {}
       },
       "id": "3d542667-50ff-5042-ae7e-e97f6addc39b",
       "name": "Modelo Bedrock",
       "type": "@n8n/n8n-nodes-langchain.lmChatAwsBedrock",
-      "typeVersion": 1.1,
+      "typeVersion": 1.2,
       "position": [
         1100,
         320
