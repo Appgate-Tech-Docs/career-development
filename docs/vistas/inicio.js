@@ -9,11 +9,13 @@
    Lo demás es secundario aunque esté en otro bloque.
    ========================================================================= */
 
-import { esc, icon, emptyState, estadoTareaHtml } from '../lib/ui.js';
+import {
+  esc, icon, emptyState, estadoTareaHtml, fmtNum, interinoHtml, pasoTareaHtml, pasoPendiente,
+} from '../lib/ui.js';
 import {
   cargo, pendientes, perfil, reportesDirectos, ronda, personasEvaluadas,
   areasConCargos, estadoEvaluacion, esInterino, personas, administracion,
-  evaluacionesDe, persona,
+  evaluacionesDe, persona, pasoDelLider, progresoDe,
 } from '../lib/almacen.js';
 import { preguntasDe } from './evaluar.js';
 
@@ -24,7 +26,7 @@ export function vistaInicio({ sesion }) {
   const esLider = p.roles.includes('lider');
   const esAdmin = p.roles.includes('admin');
   const abierta = Boolean(ronda()?.abierta);
-  const auto = p.cargo_id && abierta ? estadoEvaluacion(p.id, 'Employee') : null;
+  const auto = p.cargo_id && abierta && !progresoDe(p.id)?.aprobada ? estadoEvaluacion(p.id, 'Employee') : null;
   // La acción primaria es una sola: la autoevaluación si falta; si no, la
   // primera persona del equipo sin evaluar. El resto de botones va secundario.
   const primaria = auto && auto.estado !== 'enviada' ? 'auto' : esLider ? 'equipo' : null;
@@ -80,7 +82,7 @@ function bloqueAutoevaluacion(p, auto) {
               ? `Llevas ${auto.respondidas} de ${total} habilidades. Sigues donde lo dejaste.`
               : `${total} habilidades de tu cargo · unos ${Math.max(5, Math.round(total * 0.5))} minutos · se guarda mientras avanzas.`}
           </p>
-          <p class="text-sm text-muted">Sin ella, tu resultado se calcula solo con la evaluación de tu líder y de tus pares.</p>
+          <p class="text-sm text-muted">Calificas de 1 a 5 cómo aplicas cada habilidad. Nadie ve tus notas hasta que tu líder cierre la evaluación.</p>
         </div>
         <a class="btn btn--primary" href="#/autoevaluacion">${enCurso ? `Continuar (${auto.respondidas} de ${total})` : 'Empezar mi autoevaluación'}</a>
       </div>
@@ -89,8 +91,10 @@ function bloqueAutoevaluacion(p, auto) {
 
 /* --------------------------------------------------------------- equipo */
 
-// Lista de tareas del líder: cada reporte con el estado de SU evaluación. Lo
-// enviado no desaparece; se ve como enviado, que es como se sabe cuánto falta.
+// Lista de tareas del líder: cada reporte con el paso en el que está su
+// evaluación y la acción que toca. Lo terminado no desaparece: se ve como
+// terminado, que es como se sabe cuánto falta. Los textos de cada paso son
+// los mismos de Mi equipo (PASOS en lib/ui.js).
 function bloqueEquipo(liderId, { primaria, abierta }) {
   const gente = reportesDirectos(liderId).filter((x) => x.cargo_id);
   if (!gente.length) {
@@ -100,35 +104,33 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
         <p class="section__note">No tienes personas a cargo con cargo asignado en esta ronda.</p>
       </section>`;
   }
-  const filas = gente.map((x) => ({ p: x, est: estadoEvaluacion(x.id, 'Leader'), total: preguntasDe(x.id).length }));
-  const enviadas = filas.filter((f) => f.est.estado === 'enviada').length;
-  const primeraFalta = filas.find((f) => f.est.estado !== 'enviada');
+  const filas = gente.map((x) => {
+    const { paso, pr } = pasoDelLider(x.id);
+    return { p: x, paso, aprobada: Boolean(pr?.aprobada) };
+  });
+  const aprobadas = filas.filter((f) => f.aprobada).length;
+  const primeraFalta = filas.find((f) => pasoPendiente(f.paso, abierta));
 
   return `
     <section class="section" aria-labelledby="t-eq">
       <div class="section__head">
         <h2 class="section__title" id="t-eq">
-          Tu equipo <span class="badge ${enviadas === filas.length ? 'badge--success' : 'badge--neutral'}">${enviadas} de ${filas.length} evaluaciones enviadas</span>
+          Tu equipo <span class="badge ${aprobadas === filas.length ? 'badge--success' : 'badge--neutral'}">${aprobadas} de ${filas.length} aprobadas</span>
         </h2>
         <a class="btn ${primaria && !primeraFalta ? 'btn--primary' : 'btn--secondary'} btn--sm" href="#/equipo">Ver el tablero del equipo</a>
       </div>
       <ul class="tareas">
-        ${filas.map((f) => {
-          const accion = !abierta ? null
-            : f.est.estado === 'enviada' ? { texto: 'Revisar', clase: 'btn--ghost' }
-              : f.est.estado === 'borrador' ? { texto: 'Continuar', clase: 'btn--secondary' }
-                : { texto: 'Evaluar', clase: primaria && f === primeraFalta ? 'btn--primary' : 'btn--secondary' };
-          return `
+        ${filas.map((f) => `
           <li class="tareas__fila">
             <span class="tareas__quien">
               <a href="#/persona/${esc(f.p.id)}"><b>${esc(f.p.nombre)}</b></a>
               <span class="text-sm text-muted">${esc(cargo(f.p.cargo_id)?.nombre ?? '')}${
-                esInterino(f.p) ? ' · la lideras como interina o interino' : ''}</span>
+                esInterino(f.p) ? ` ${interinoHtml()}` : ''}</span>
             </span>
-            ${estadoTareaHtml(f.est, f.total)}
-            ${accion ? `<a class="btn ${accion.clase} btn--sm" href="#/evaluar/${esc(f.p.id)}">${accion.texto}<span class="sr-only"> a ${esc(f.p.nombre)}</span></a>` : '<span></span>'}
-          </li>`;
-        }).join('')}
+            ${pasoTareaHtml({
+              paso: f.paso, id: f.p.id, nombre: f.p.nombre, abierta, primaria: primaria && f === primeraFalta,
+            })}
+          </li>`).join('')}
       </ul>
     </section>`;
 }
@@ -166,7 +168,7 @@ function bloquePares(tareas) {
 function bloquePerfil(personaId, auto, { primaria = false } = {}) {
   const pf = perfil(personaId);
   if (!pf) return '';
-  const sinDatos = pf.evaluadas === 0;
+  const sinDatos = pf.niveladas === 0;
   const brechas = pf.prioridades.length;
 
   return `
@@ -175,24 +177,24 @@ function bloquePerfil(personaId, auto, { primaria = false } = {}) {
         <h2 class="section__title" id="t-mio">Tu resultado</h2>
         <a class="btn ${primaria ? 'btn--primary' : 'btn--secondary'} btn--sm" href="#/mi-desarrollo">Ver Mi desarrollo</a>
       </div>
-      ${sinDatos ? `<p class="section__note">Todavía no hay evaluaciones tuyas en esta ronda.</p>` : `
+      ${sinDatos ? `<p class="section__note">Tu líder todavía no asignó tus niveles. Tus notas de desempeño aparecen cuando apruebe la evaluación.</p>` : `
       <div class="kpi-grid">
         <div class="kpi">
           <span class="kpi__value">${esc(pf.nivel_es ?? '—')}</span>
-          <span class="kpi__label">Nivel actual · ${pf.perfil_total === null ? '—' : `${pf.perfil_total.toFixed(1)} de 100`}</span>
+          <span class="kpi__label">Nivel actual · ${pf.perfil_total === null ? '—' : `${fmtNum(pf.perfil_total)} de 100`}</span>
         </div>
         <div class="kpi">
-          <span class="kpi__value">${pf.cumplimiento ? `${pf.cumplimiento.cumple}/${pf.cumplimiento.total}` : '—'}</span>
+          <span class="kpi__value">${pf.cumplimiento ? `${pf.cumplimiento.cumple} de ${pf.cumplimiento.total}` : '—'}</span>
           <span class="kpi__label">Habilidades en su nivel esperado</span>
         </div>
         <div class="kpi">
           <span class="kpi__value">${brechas}</span>
-          <span class="kpi__label">${brechas === 1 ? 'Brecha por cerrar' : 'Brechas por cerrar'}${pf.sin_evaluar ? ` · faltan ${pf.sin_evaluar} por evaluar` : ''}</span>
+          <span class="kpi__label">${brechas === 1 ? 'Brecha por cerrar' : 'Brechas por cerrar'}</span>
         </div>
       </div>`}
       ${auto?.estado === 'enviada' ? `
         <p class="section__note inicio__hecho">${icon('check')} Enviaste tu autoevaluación.
-          <a href="#/autoevaluacion">Revisarla</a> mientras la ronda siga abierta.</p>` : ''}
+          <a href="#/autoevaluacion">Revisarla</a> hasta que tu líder la apruebe.</p>` : ''}
     </section>`;
 }
 

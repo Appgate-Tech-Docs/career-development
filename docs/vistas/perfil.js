@@ -1,37 +1,37 @@
 /* =========================================================================
    PERFIL — estado de una persona frente a su cargo
    =========================================================================
-   Dos entradas al mismo cálculo:
+   Dos entradas al mismo cálculo (guia/MODELO-V6.md):
 
-   #/mi-desarrollo   lo que ve la persona: los tres evaluadores por separado,
-                     que es su pregunta real («¿cómo me ven?»). Sin simulador:
-                     nadie recalcula su propio puntaje.
+   #/mi-desarrollo   lo que ve la persona: sus niveles desde que el líder los
+                     asigna; sus notas de desempeño (las de los tres, sin
+                     comentarios) solo cuando el líder aprueba la evaluación.
 
-   #/persona/:id     lo que ve su líder: el estado frente al cargo y un
-                     simulador para mover calificaciones y ver de qué depende el
-                     resultado. El simulador no guarda nada, y lo dice.
+   #/persona/:id     lo que ve su líder: los pasos de la evaluación con la
+                     acción que toca ahora (niveles, par, notas, aprobar) y,
+                     cuando los tres terminaron, todas las notas y comentarios.
 
-   El total NUNCA aparece solo. Verificado con estos datos: alguien en 44.9
-   cumple 18 de 18 habilidades de su cargo y alguien en 70.0 cumple 3 de 18. La
-   cifra sola invita a la conclusión contraria.
+   Nivel y desempeño son dos resultados distintos y se muestran por separado,
+   lado a lado y con la misma tipografía, para que ninguno parezca el «real».
    ========================================================================= */
 
 import {
   esc, icon, scoreHtml, gapHtml, totalConCumplimiento, avisosHtml,
-  emptyState, sincronizarScrollables, toast,
+  emptyState, sincronizarScrollables, toast, withBusy, confirmar,
+  fmtNum, deHtml, interinoHtml,
 } from '../lib/ui.js';
 import {
-  perfil, persona, cargo, avisosEquipo, CATEGORIAS, NIVEL_ES, rolDeEvaluacion,
-  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planesDe, ronda, estadoEvaluacion,
-  reportesDirectos, esInterino,
+  perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion,
+  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion,
+  reportesDirectos, esInterino, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
+import { conceptoEs } from '../lib/modelo.js';
 import {
   graficaMiradas, graficaContraEsperado, graficaMatriz, conectarGraficas,
 } from '../lib/graficas.js';
+import { resolver } from '../lib/ruteo.js';
 
 import { CORREO_AYUDA } from '../config.js';
-const NIVELES = ['Basic', 'Intermediate', 'Advanced', 'Expert'];
-const PUNTAJE_DE_NIVEL = { Basic: 2, Intermediate: 3, Advanced: 4, Expert: 5 };
 
 /* =========================================================================
    Mi desarrollo
@@ -39,12 +39,12 @@ const PUNTAJE_DE_NIVEL = { Basic: 2, Intermediate: 3, Advanced: 4, Expert: 5 };
 
 export function vistaMiDesarrollo({ sesion }) {
   const pf = perfil(sesion.persona.id);
-  if (!pf) return { html: sinCargo() };
+  if (!pf || !pf.cargo) return { html: sinCargo() };
   const yo = sesion.persona.id;
+  const aprobada = Boolean(pf.estado?.aprobada);
+  const abierta = Boolean(ronda()?.abierta);
   const auto = estadoEvaluacion(yo, 'Employee');
-  // Revisar la autoevaluación es una acción de la persona, no una tarea más:
-  // vive en la cabecera, donde se ve sin bajar.
-  const accionAuto = ronda()?.abierta
+  const accionAuto = abierta && !aprobada
     ? `<a class="btn ${auto.estado === 'enviada' ? 'btn--secondary' : 'btn--primary'}" href="#/autoevaluacion">${
         auto.estado === 'enviada' ? 'Revisar mi autoevaluación'
           : auto.estado === 'borrador' ? 'Continuar mi autoevaluación' : 'Hacer mi autoevaluación'}</a>`
@@ -54,39 +54,39 @@ export function vistaMiDesarrollo({ sesion }) {
       <div class="page-header--acciones">
         <div>
           <h1 class="page-header__title">Mi desarrollo</h1>
-          <p class="page-header__lede">
-            ${esc(pf.cargo?.nombre ?? '')} · Cómo te ves tú, cómo te ve tu líder y cómo
-            te ven tus pares, contra el nivel que tu cargo espera.
-          </p>
+          <p class="page-header__lede">${esc(pf.cargo.nombre)} · Dónde estás frente a tu cargo y
+            cómo se está viendo tu desempeño.</p>
         </div>
         ${accionAuto ? `<div class="btn-group">${accionAuto}</div>` : ''}
       </div>
     </div>`;
 
-  // Sin ninguna evaluación no hay nada que mostrar: un solo estado vacío que
-  // dice qué falta, en lugar de una página de gráficas vacías que felicita.
-  if (pf.evaluadas === 0) {
+  const espera = aprobada ? '' : `
+    <div class="callout">${icon('info')}<span><span class="sr-only">Aviso: </span>
+      ${avisoAutoevaluacion(auto, abierta)}
+      Tus notas de desempeño aparecen aquí cuando tu líder revise las tres miradas y apruebe la evaluación.</span></div>`;
+
+  if (!pf.niveladas && !aprobada) {
     return {
-      html: `${cabecera}
+      html: `${cabecera}${espera}
         ${emptyState({
-          title: 'Todavía no hay evaluaciones tuyas en esta ronda',
-          body: 'Tu resultado aparece cuando tú, tu líder o tus pares envíen su evaluación.',
+          title: 'Tu líder todavía no asignó tus niveles',
+          body: 'El primer paso es que tu líder marque en qué nivel estás hoy en cada habilidad de tu cargo. Lo puede hacer contigo.',
           glyph: 'clipboard',
-        })}
-        ${bloquePlan(yo)}`,
+        })}`,
     };
   }
 
-  // Primero la respuesta (dónde estoy y qué me falta), después el porqué.
   return {
     html: `${cabecera}
-      ${cabeceraEstado(pf)}
-      ${avisosDe(pf, { propio: true })}
+      ${aprobada ? bloquePlan(yo) : espera}
+      ${bloqueResultado(pf, { conDesempeno: aprobada })}
       ${bloquePrioridades(pf, { propio: true })}
-      ${bloquePlan(yo)}
       ${bloqueCategorias(pf)}
-      ${bloqueMiradas(pf, { titulo: 'Cómo te ve cada evaluador' })}
-      ${tablaEvaluadores(pf)}
+      ${aprobada ? `
+        ${bloqueDesempeno(pf, { propio: true })}
+        ${bloqueMiradas(pf, { titulo: 'Cómo te ve cada evaluador' })}
+        ${tablaEvaluadores(pf)}` : tablaNiveles(pf)}
     `,
     montado(raiz) {
       conectarDetalles(raiz);
@@ -94,6 +94,15 @@ export function vistaMiDesarrollo({ sesion }) {
       sincronizarScrollables(raiz);
     },
   };
+}
+
+/* Lo que dice el aviso depende de si hay borrador y de si la ronda sigue
+   abierta: «te falta» con la ronda cerrada pedía algo que ya no se puede hacer. */
+function avisoAutoevaluacion(auto, abierta) {
+  if (auto.estado === 'enviada') return 'Tu autoevaluación ya está enviada.';
+  if (!abierta) return 'La ronda se cerró sin tu autoevaluación.';
+  if (auto.estado === 'borrador') return 'Tu autoevaluación está a medias: termínala y envíala.';
+  return 'Te falta tu autoevaluación.';
 }
 
 /* =========================================================================
@@ -109,46 +118,15 @@ export function vistaPersona({ sesion, params }) {
   const propio = p.id === sesion.persona.id;
   const admin = sesion.persona.roles.includes('admin');
   if (!esSuLider && !propio && !admin) return { html: sinPermiso(p) };
-  // La persona ve su propio resultado en Mi desarrollo, sin simulador.
   if (propio && !admin) return vistaMiDesarrollo({ sesion });
 
-  // Los ajustes del simulador viven acá, no en el almacén: son una pregunta que
-  // se hace en pantalla, no un dato del sistema.
-  const ajustes = {};
-
+  const pf = perfil(p.id);
   const nombreCorto = p.nombre.split(' ')[0];
-  const render = () => {
-    const pf = perfil(p.id, { ajustes: Object.keys(ajustes).length ? ajustes : null });
-    if (pf.evaluadas === 0) {
-      return emptyState({
-        title: `Todavía no hay evaluaciones de ${nombreCorto} en esta ronda`,
-        body: 'No se pueden calcular su puntaje ni sus brechas hasta que llegue la primera evaluación.',
-        glyph: 'clipboard',
-      });
-    }
-    return `
-      ${cabeceraEstado(pf, { simulando: Object.keys(ajustes).length > 0 })}
-      ${avisosDe(pf)}
-      ${bloquePrioridades(pf, { propio: false })}
-      ${bloqueCategorias(pf)}
-      ${bloqueMatriz(pf)}
-      ${bloqueMiradas(pf, { titulo: `Cómo ven a ${nombreCorto} sus evaluadores` })}
-    `;
-  };
-
-  // Las acciones van en la cabecera: es la pantalla donde se decide qué hacer
-  // con la persona, y abajo de todo quedaban a varias pantallas de distancia.
-  // La etiqueta dice el estado real: «Revisar» solo si ya se envió.
-  const estadoMio = esSuLider ? estadoEvaluacion(p.id, 'Leader') : null;
-  const accionEvaluar = esSuLider && ronda()?.abierta
-    ? `<a class="btn ${estadoMio.estado === 'enviada' ? 'btn--secondary' : 'btn--primary'}" href="#/evaluar/${esc(p.id)}">${
-        estadoMio.estado === 'enviada' ? 'Revisar mi evaluación'
-          : estadoMio.estado === 'borrador' ? 'Continuar mi evaluación' : `Evaluar a ${esc(nombreCorto)}`}</a>`
-    : '';
-  const planPrimario = !accionEvaluar || estadoMio.estado === 'enviada';
-  const accionPlan = (esSuLider || planesDe(p.id).length)
-    ? `<a class="btn ${planPrimario ? 'btn--primary' : 'btn--secondary'}" href="#/plan/${esc(p.id)}">Plan de desarrollo</a>`
-    : '';
+  const completa = Boolean(pf.estado?.completa);
+  const aprobada = Boolean(pf.estado?.aprobada);
+  // Las notas de los otros dos llegan cuando los tres terminaron; a la
+  // administración, siempre.
+  const verNotas = (completa || admin) && pf.evaluadas > 0;
 
   // Anterior y siguiente: recorrer los reportes sin volver al equipo cada vez.
   const companeros = esSuLider ? reportesDirectos(sesion.persona.id) : [];
@@ -160,122 +138,398 @@ export function vistaPersona({ sesion, params }) {
       ${i < companeros.length - 1 ? `<a class="task-link pager__siguiente" href="#/persona/${esc(companeros[i + 1].id)}"><span><span class="sr-only">Siguiente: </span>${esc(companeros[i + 1].nombre)}</span>${icon('chevronRight')}</a>` : '<span></span>'}
     </nav>` : '';
 
-  const pfBase = perfil(p.id);
+  // Reabrir es de la administración, también cuando quien administra es el
+  // líder de la persona: sin esto, quien tiene los dos roles no veía el botón.
+  const reabrir = admin && aprobada ? `
+    <div class="callout">${icon('lock')}<span>Evaluación aprobada. Si hay que corregirla, reábrela: vuelve a
+      ser ciega y su líder puede cambiar niveles y notas.</span>
+      <button type="button" class="btn btn--secondary btn--sm" data-reabrir>Reabrir evaluación</button></div>` : '';
+
   const html = `
     <div class="page-header">
       <a class="task-link volver" href="${esSuLider ? '#/equipo' : '#/organizacion'}">
         ${icon('chevronRight', { className: 'rotate-180' })} ${esSuLider ? 'Volver a Mi equipo' : 'Volver a la organización'}
       </a>
-      <div class="page-header--acciones">
-        <div>
-          <h1 class="page-header__title">${esc(p.nombre)}</h1>
-          <p class="page-header__lede">${esc(cargo(p.cargo_id)?.nombre ?? '')} · ${esc(p.area)}${
-            esInterino(p) ? ' · <span class="badge badge--neutral">La lideras como interina o interino</span>' : ''}</p>
-        </div>
-        ${accionEvaluar || accionPlan ? `<div class="btn-group">${accionEvaluar}${accionPlan}</div>` : ''}
-      </div>
+      <h1 class="page-header__title" tabindex="-1">${esc(p.nombre)}</h1>
+      <p class="page-header__lede">${esc(cargo(p.cargo_id)?.nombre ?? '')} · ${esc(p.area)}${
+        esInterino(p) ? ` · ${interinoHtml()}` : ''}</p>
       ${pager}
     </div>
 
-    <div id="zona-estado">${render()}</div>
-    ${pfBase.evaluadas ? tablaEvaluadores(pfBase, { lider: esSuLider }) : ''}
-    ${pfBase.evaluadas && esSuLider ? bloqueSimulador(p) : ''}
+    ${esSuLider ? bloqueProceso(p, pf) : ''}
+    ${reabrir}
+    ${verNotas ? avisosDe(pf) : ''}
+    ${pf.niveladas || verNotas ? bloqueResultado(pf, { conDesempeno: verNotas }) : ''}
+    ${pf.niveladas ? `
+      ${bloquePrioridades(pf, { propio: false })}
+      ${bloqueCategorias(pf)}` : ''}
+    ${verNotas ? `
+      ${bloqueDesempeno(pf, { propio: false })}
+      ${bloqueMiradas(pf, { titulo: `Cómo ven a ${nombreCorto} sus evaluadores` })}
+      ${bloqueMatriz(pf)}
+      ${tablaEvaluadores(pf, { lider: esSuLider, ajeno: !esSuLider, comentarios: true })}` : pf.niveladas ? tablaNiveles(pf) : ''}
+    ${!pf.niveladas && !verNotas && !esSuLider ? emptyState({
+      title: `Todavía no hay datos de ${nombreCorto} en esta ronda`,
+      body: 'Su líder no ha asignado los niveles ni hay notas enviadas.',
+      glyph: 'clipboard',
+    }) : ''}
   `;
 
   return {
     html,
     montado(raiz) {
-      const zona = raiz.querySelector('#zona-estado');
-      // Al simular se recalcula todo lo que depende del puntaje — el total, las
-      // categorías y el cuadrante de la matriz —, así que el líder ve a la
-      // persona moverse de cuadrante en vivo.
-      const refrescar = () => {
-        // Las tablas equivalentes que la persona abrió siguen abiertas: antes
-        // cada cambio del simulador las cerraba todas.
-        const abiertas = [...zona.querySelectorAll('figure.grafica')]
-          .filter((f) => f.querySelector('details[open]')).map((f) => f.id);
-        zona.innerHTML = render();
-        abiertas.forEach((id) => {
-          const d = zona.querySelector(`#${id} details`);
-          if (d) d.open = true;
+      conectarProceso(raiz, p);
+      raiz.querySelector('[data-reabrir]')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        const ok = await confirmar({
+          titulo: `Reabrir la evaluación de ${p.nombre}`,
+          cuerpo: `${p.nombre.split(' ')[0]} deja de ver sus notas hasta que su líder la vuelva a aprobar. Queda en la auditoría.`,
+          aceptar: 'Reabrir',
         });
-        conectarDetalles(zona);
-        conectarGraficas(zona);
-        sincronizarScrollables(zona);
-      };
-
-      raiz.querySelectorAll('[data-simular]').forEach((sel) => {
-        sel.addEventListener('change', () => {
-          const sid = sel.dataset.simular;
-          if (sel.value === '') delete ajustes[sid];
-          else ajustes[sid] = Number(sel.value);
-          refrescar();
-          actualizarContador(raiz, ajustes);
-        });
+        if (!ok) return;
+        try {
+          await withBusy(b, () => reabrirEvaluacion(p.id, 'Reabierta desde el perfil'), { label: 'Reabriendo…' });
+          toast('Evaluación reabierta.', 'success');
+          // El botón desaparece al repintar: el foco va a los pasos (o al
+          // título) en lugar de caer en <body>.
+          resolver({ conservar: true, enfocar: esSuLider ? '#t-proceso' : 'h1' });
+        } catch (err) {
+          if (err?.codigo !== 'sesion') toast(err?.message ?? 'No se pudo reabrir.', 'error');
+        }
       });
-
-      raiz.querySelector('[data-reiniciar]')?.addEventListener('click', () => {
-        Object.keys(ajustes).forEach((k) => delete ajustes[k]);
-        raiz.querySelectorAll('[data-simular]').forEach((s) => { s.value = ''; });
-        refrescar();
-        actualizarContador(raiz, ajustes);
-        // El botón queda deshabilitado y el foco caía al <body>: se lleva al
-        // primer selector, que es donde se sigue trabajando.
-        raiz.querySelector('[data-simular]')?.focus();
-        toast('Simulación reiniciada. Volviste a los datos evaluados.', 'success');
-      });
-
-      conectarDetalles(zona);
-      conectarGraficas(zona);
+      conectarDetalles(raiz);
+      conectarGraficas(raiz);
       sincronizarScrollables(raiz);
     },
   };
 }
 
-function actualizarContador(raiz, ajustes) {
-  const n = Object.keys(ajustes).length;
-  const chip = raiz.querySelector('[data-contador]');
-  const boton = raiz.querySelector('[data-reiniciar]');
-  if (chip) {
-    chip.textContent = n ? `${n} ${n === 1 ? 'habilidad modificada' : 'habilidades modificadas'}` : 'Sin cambios';
-    chip.className = `badge ${n ? 'badge--warning' : 'badge--neutral'}`;
+/* =========================================================================
+   Los pasos de la evaluación, mirados por el líder
+   =========================================================================
+   Una lista ordenada con el estado de cada paso y UNA acción principal: la del
+   paso que toca. Lo demás se puede hacer, pero no compite por la atención.
+   Aprobada la evaluación, la lista se pliega: ya no hay nada que hacer en ella
+   y empujaba los resultados una pantalla hacia abajo.
+   ========================================================================= */
+
+function bloqueProceso(p, pf) {
+  const { paso, pr } = pasoDelLider(p.id);
+  const abierta = Boolean(ronda()?.abierta);
+  const aprobada = Boolean(pr?.aprobada);
+  const nombre = p.nombre.split(' ')[0];
+  const nPlan = planDe(p.id).length;
+  const titulo = `
+    <div class="section__head">
+      <h2 class="section__title" id="t-proceso" tabindex="-1">Evaluación de esta ronda</h2>
+      ${aprobada ? '<span class="badge badge--success">Aprobada</span>' : ''}
+    </div>`;
+
+  if (aprobada) {
+    const accionPlan = nPlan || abierta
+      ? `<a class="btn ${nPlan ? 'btn--secondary btn--sm' : 'btn--primary'}" href="#/plan/${esc(p.id)}">${nPlan ? 'Ver el plan' : 'Armar el plan'}</a>`
+      : '';
+    return `
+      <section class="section" aria-labelledby="t-proceso">
+        ${titulo}
+        <div class="paso-resumen">
+          <p class="paso-resumen__texto">
+            <b>Evaluación aprobada.</b> ${esc(nombre)} ya ve sus notas (sin los comentarios).
+            ${nPlan
+              ? `Su plan 70/20/10 tiene ${nPlan === 1 ? 'una prioridad' : `${nPlan} prioridades`}.`
+              : abierta ? 'Falta armar su plan 70/20/10.' : 'No tiene plan y la ronda ya está cerrada.'}
+          </p>
+          ${accionPlan}
+        </div>
+        <details class="paso-detalle">
+          <summary>Ver los pasos</summary>
+          ${listaPasos(p, pf, { paso, pr, abierta: false, aprobada })}
+        </details>
+      </section>`;
   }
-  if (boton) boton.disabled = n === 0;
+
+  return `
+    <section class="section" aria-labelledby="t-proceso">
+      ${titulo}
+      ${!abierta ? '<p class="section__note">La ronda está cerrada: la evaluación ya no puede avanzar.</p>' : ''}
+      ${listaPasos(p, pf, { paso, pr, abierta, aprobada })}
+    </section>`;
+}
+
+function listaPasos(p, pf, { paso, pr, abierta, aprobada }) {
+  const total = pf.habilidades.length;
+  const nombre = p.nombre.split(' ')[0];
+  const par = pr?.par_id ? candidatosPar().find((c) => c.id === pr.par_id) ?? persona(pr.par_id) : null;
+  const nPlan = planDe(p.id).length;
+  const editable = abierta && !aprobada;
+
+  // Cada paso: texto, estado y acción en columnas alineadas entre filas. El
+  // actual lleva aria-current y la etiqueta «Ahora»: el borde solo no se lee.
+  const item = ({ n, titulo, actual, listo, texto, accion = '', extra = '' }) => `
+    <li class="paso${actual ? ' paso--actual' : ''}"${actual ? ' aria-current="step"' : ''}>
+      <div class="paso__texto">
+        <span class="paso__titulo">${n}. ${titulo}${actual ? ' <span class="badge badge--info">Ahora</span>' : ''}</span>
+        ${texto}
+      </div>
+      <span class="paso__estado">${listo
+        ? '<span class="badge badge--success">Listo</span>'
+        : '<span class="badge badge--neutral">Pendiente</span>'}</span>
+      <div class="paso__accion">${accion}</div>
+      ${extra}
+    </li>`;
+  // La acción del paso actual va en tamaño normal y primaria; las demás, chicas
+  // y secundarias.
+  const btn = (actual, href, texto) => `<a class="btn ${actual ? 'btn--primary' : 'btn--secondary btn--sm'}" href="${href}">${texto}</a>`;
+
+  const notas = [
+    ['Employee', `${esc(nombre)} (autoevaluación)`],
+    ['Leader', 'Tú'],
+    ['Peer', par ? `${esc(par.nombre)} (par)` : 'El par'],
+  ].map(([r, quien]) => `<li>${quien}: ${deHtml(pr?.[r] ?? 0, total)}</li>`).join('');
+
+  const enNivelar = editable && paso === 'nivelar';
+  const enPar = editable && paso === 'par';
+  const enCalificar = editable && paso === 'calificar';
+  const enNotas = editable && (paso === 'calificar' || paso === 'esperando');
+  const enAprobar = editable && paso === 'aprobar';
+  const parUi = editable ? formularioPar(p, pr, par, { actual: enPar }) : { accion: '', extra: '' };
+
+  return `
+    <ol class="pasos" role="list">
+      ${item({
+        n: 1, titulo: 'Niveles', actual: enNivelar, listo: pf.niveladas === total,
+        texto: `<span class="text-sm text-muted">En qué nivel está hoy en cada habilidad: ${deHtml(pf.niveladas, total)}.</span>`,
+        accion: editable ? btn(enNivelar, `#/nivelar/${esc(p.id)}`, pf.niveladas ? 'Revisar niveles' : 'Asignar niveles') : '',
+      })}
+      ${item({
+        n: 2, titulo: 'Par', actual: enPar, listo: Boolean(par),
+        texto: `<span class="text-sm text-muted">${par ? `Evalúa ${esc(par.nombre)}.` : 'Alguien que trabaje con esta persona y pueda calificar su desempeño.'}</span>`,
+        accion: parUi.accion, extra: parUi.extra,
+      })}
+      ${item({
+        n: 3, titulo: 'Notas de 1 a 5', actual: enNotas, listo: Boolean(pr?.completa),
+        texto: `<ul class="paso__lista text-sm">${notas}</ul>
+          ${!pr?.completa ? '<span class="text-xs text-muted">No ves las notas de los otros dos hasta que los tres terminen.</span>' : ''}`,
+        accion: editable ? btn(enCalificar, `#/evaluar/${esc(p.id)}`, (pr?.Leader ?? 0) >= total ? 'Revisar mis notas' : 'Calificar') : '',
+      })}
+      ${item({
+        n: 4, titulo: 'Revisar y aprobar', actual: enAprobar, listo: aprobada,
+        texto: `<span class="text-sm text-muted">${aprobada
+          ? `${esc(nombre)} ya ve sus notas (sin los comentarios).`
+          : `Al aprobar, ${esc(nombre)} ve sus notas y ya nadie puede cambiarlas.`}</span>`,
+        accion: enAprobar ? '<button type="button" class="btn btn--primary" data-aprobar>Aprobar evaluación</button>' : '',
+      })}
+      ${item({
+        n: 5, titulo: 'Plan 70/20/10', actual: false, listo: nPlan > 0,
+        texto: `<span class="text-sm text-muted">${nPlan
+          ? `${nPlan} ${nPlan === 1 ? 'prioridad' : 'prioridades'} en el plan.`
+          : 'Hasta dos prioridades por categoría, con acciones de experiencia, mentoría y formación.'}</span>`,
+        accion: pr?.completa ? btn(false, `#/plan/${esc(p.id)}`, nPlan ? 'Ver el plan' : 'Armar el plan') : '',
+      })}
+    </ol>`;
+}
+
+/**
+ * El par. Sin par elegido, el formulario está a la vista (y su botón es el
+ * primario si es el paso que toca). Con par, solo «Cambiar»: el selector
+ * aparece cuando se pide, para no ofrecer un cambio que casi nunca hace falta.
+ */
+function formularioPar(p, pr, par, { actual }) {
+  const lider = p.lider_id;
+  const guardado = pr?.par_id ?? '';
+  const idForm = `par-form-${esc(p.id)}`;
+  const opciones = candidatosPar()
+    .filter((c) => c.id !== p.id && c.id !== lider)
+    .sort((a, b) => (a.area === p.area ? 0 : 1) - (b.area === p.area ? 0 : 1) || a.nombre.localeCompare(b.nombre, 'es'));
+  const form = `
+    <form class="paso__par" id="${idForm}" data-par${guardado ? ' hidden' : ''}>
+      <label class="sr-only" for="par-${esc(p.id)}">Par de ${esc(p.nombre)}</label>
+      <select class="select select--sm" id="par-${esc(p.id)}" required>
+        <option value="">Elige a una persona</option>
+        ${opciones.map((c) => `<option value="${esc(c.id)}" ${guardado === c.id ? 'selected' : ''}>${esc(c.nombre)} · ${esc(c.area)}</option>`).join('')}
+      </select>
+      <button type="submit" class="btn ${actual ? 'btn--primary' : 'btn--secondary btn--sm'}" disabled>${guardado ? 'Guardar el cambio' : 'Elegir'}</button>
+      ${guardado ? '<button type="button" class="btn btn--ghost btn--sm" data-par-cancelar>Cancelar</button>' : ''}
+    </form>`;
+  return {
+    accion: guardado
+      ? `<button type="button" class="btn btn--secondary btn--sm" data-par-cambiar aria-expanded="false" aria-controls="${idForm}">Cambiar<span class="sr-only"> el par (hoy evalúa ${esc(par?.nombre ?? '')})</span></button>`
+      : '',
+    extra: form,
+  };
+}
+
+function conectarProceso(raiz, p) {
+  // Después de guardar, la pantalla se repinta en el mismo lugar con el foco en
+  // el título de los pasos: antes saltaba al inicio de la página.
+  const repintar = () => resolver({ conservar: true, enfocar: '#t-proceso' });
+
+  const form = raiz.querySelector('[data-par]');
+  if (form) {
+    const sel = form.querySelector('select');
+    const enviar = form.querySelector('[type="submit"]');
+    const cambiar = raiz.querySelector('[data-par-cambiar]');
+    const cancelar = form.querySelector('[data-par-cancelar]');
+    const guardado = () => pasoDelLider(p.id).pr?.par_id ?? '';
+    // Guardar solo tiene sentido si la elección es otra.
+    const sincronizar = () => { enviar.disabled = !sel.value || sel.value === guardado(); };
+    const revertir = () => { sel.value = guardado(); sincronizar(); };
+    const mostrar = (si) => {
+      form.hidden = !si;
+      cambiar?.setAttribute('aria-expanded', String(si));
+    };
+    sel.addEventListener('change', sincronizar);
+    sincronizar();
+
+    cambiar?.addEventListener('click', () => {
+      const abrir = form.hidden;
+      mostrar(abrir);
+      if (abrir) sel.focus(); else revertir();
+    });
+    cancelar?.addEventListener('click', () => {
+      revertir();
+      mostrar(false);
+      cambiar?.focus();
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nuevo = sel.value;
+      const actual = guardado();
+      if (!nuevo || nuevo === actual) return;
+      if (actual) {
+        const ok = await confirmar({
+          titulo: 'Cambiar el par',
+          cuerpo: 'Lo que haya calificado el par anterior deja de contar. La administración puede recuperarlo si hace falta.',
+          aceptar: 'Cambiar el par',
+        });
+        if (!ok) { revertir(); return; }
+      }
+      const elegido = sel.selectedOptions[0].textContent.split(' · ')[0];
+      try {
+        await withBusy(enviar, () => elegirPar(p.id, nuevo), { label: 'Guardando…' });
+        toast(`Listo: ${elegido} evaluará a ${p.nombre.split(' ')[0]}.`, 'success');
+        repintar();
+      } catch (err) {
+        revertir();
+        if (err?.codigo !== 'sesion') toast(err?.message ?? 'No se pudo guardar el par.', 'error');
+      }
+    });
+  }
+
+  raiz.querySelector('[data-aprobar]')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    const ok = await confirmar({
+      titulo: `Aprobar la evaluación de ${p.nombre}`,
+      cuerpo: `${p.nombre.split(' ')[0]} verá sus notas y las de su líder y su par, sin los comentarios. Después ya no se pueden cambiar.`,
+      aceptar: 'Aprobar',
+    });
+    if (!ok) return;
+    try {
+      await withBusy(b, () => aprobarEvaluacion(p.id), { label: 'Aprobando…' });
+      toast('Evaluación aprobada. El siguiente paso es el plan.', 'success');
+      repintar();
+    } catch (err) {
+      if (err?.codigo !== 'sesion') toast(err?.message ?? 'No se pudo aprobar.', 'error');
+    }
+  });
 }
 
 /* =========================================================================
    Piezas compartidas
    ========================================================================= */
 
-function cabeceraEstado(pf, { simulando = false } = {}) {
+/* Nivel y desempeño, lado a lado y con la misma tipografía. Son dos
+   resultados que no se mezclan: uno dice dónde está la persona frente al cargo
+   (de 0 a 100) y el otro cómo está aplicando lo que sabe (de 1 a 5). */
+function bloqueResultado(pf, { conDesempeno }) {
+  const desempeno = conDesempeno && pf.desempeno !== null && pf.desempeno !== undefined;
   return `
     <section class="section" aria-labelledby="t-estado">
       <div class="section__head">
-        <h2 class="section__title" id="t-estado">Estado actual</h2>
-        ${simulando ? '<span class="badge badge--warning">Con cambios simulados</span>' : ''}
+        <h2 class="section__title" id="t-estado">${desempeno ? 'Nivel y desempeño' : 'Nivel frente al cargo'}</h2>
       </div>
-      <div class="card">
-        ${totalConCumplimiento({
-          total: pf.perfil_total,
-          nivel: pf.nivel_es,
-          cumplimiento: pf.cumplimiento,
-          margen: pf.margen_banda,
-          vecina: pf.banda_vecina,
-          evaluadas: pf.evaluadas,
-          sinEvaluar: pf.sin_evaluar,
-        })}
-      </div>
-      ${simulando ? `
-        <div class="callout callout--warning">
-          ${icon('alert')}
-          <span>Estás viendo una simulación. Nada de esto queda guardado: al salir de
-          la pantalla vuelve a los datos evaluados.</span>
+      <div class="graficas-par">
+        <div class="card">
+          ${desempeno ? '<h3 class="card__title">Nivel frente al cargo</h3>' : ''}
+          ${totalConCumplimiento({
+            total: pf.perfil_total,
+            nivel: pf.nivel_es,
+            requerido: pf.requerido_total,
+            nivelRequerido: pf.nivel_requerido_es,
+            cumplimiento: pf.cumplimiento,
+            margen: pf.margen_banda,
+            vecina: pf.banda_vecina,
+            evaluadas: pf.niveladas,
+            sinEvaluar: pf.habilidades.length - pf.niveladas,
+          })}
+        </div>
+        ${desempeno ? `
+        <div class="card">
+          <h3 class="card__title">Desempeño</h3>
+          <div class="score-total">
+            <div class="score-total__cifra">
+              <span class="score-total__num numeric">${esc(fmtNum(pf.desempeno))}</span>
+              <span class="score-total__escala">de 5</span>
+              ${conceptoEs(pf.desempeno) ? `<span class="badge badge--neutral">${esc(conceptoEs(pf.desempeno))}</span>` : ''}
+            </div>
+            <p class="score-total__cumple">Promedio de las notas de los tres evaluadores, con
+              funciones al 50 % y cada tipo de habilidad al 25 %.</p>
+          </div>
         </div>` : ''}
+      </div>
+    </section>`;
+}
+
+/* El desempeño (1 a 5) por categoría. El total va arriba, junto al nivel. */
+function bloqueDesempeno(pf, { propio }) {
+  if (pf.desempeno === null) return '';
+  const cat = CATEGORIAS.filter((c) => pf.promedio_por_categoria[c.key] !== undefined);
+  if (!cat.length) return '';
+  return `
+    <section class="section" aria-labelledby="t-desempeno">
+      <div class="section__head"><h2 class="section__title" id="t-desempeno">Desempeño por categoría</h2></div>
+      <div class="card">
+        <p class="text-sm text-muted">${propio ? 'Tu' : 'Su'} nota de 1 a 5 en cada categoría: promedio de los
+          tres evaluadores.</p>
+        <dl class="dl-rows">
+          ${cat.map((c) => `<div class="dl-row"><dt class="dl-row__term">${esc(c.label)}</dt>
+            <dd class="dl-row__values">${scoreHtml(pf.promedio_por_categoria[c.key], { label: `Desempeño en ${c.label}` })}</dd></div>`).join('')}
+        </dl>
+      </div>
+    </section>`;
+}
+
+/* Antes de las notas: solo los niveles, frente a lo que pide el cargo. */
+function tablaNiveles(pf) {
+  const filas = pf.habilidades.filter((h) => h.nivel);
+  if (!filas.length) return '';
+  return `
+    <section class="section" aria-labelledby="t-niveles">
+      <div class="section__head"><h2 class="section__title" id="t-niveles">Niveles por habilidad</h2></div>
+      <div class="table-wrap table-wrap--sticky">
+        <table class="table">
+          <caption class="sr-only">Cada habilidad con el nivel asignado, el que pide el cargo y la brecha.</caption>
+          <thead><tr>
+            <th scope="col">Habilidad</th><th scope="col">Categoría</th>
+            <th scope="col">Hoy</th><th scope="col">El cargo pide</th><th scope="col">Brecha</th>
+          </tr></thead>
+          <tbody>${filas.map((h) => `
+            <tr class="table__row">
+              <th scope="row" class="table__rowhead">${esc(h.nombre)}</th>
+              <td class="text-sm">${esc(etiquetaTipo(h.tipo))}</td>
+              <td class="text-sm">${esc(h.nivel_label ?? '—')}</td>
+              <td class="text-sm">${esc(h.nivel_esperado_label ?? '—')}</td>
+              <td>${gapHtml(h.severidad, { esperado: h.nivel_esperado_label, escalones: h.escalones }) || '<span class="text-sm text-muted">—</span>'}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
     </section>`;
 }
 
 function avisosDe(pf, { propio = false } = {}) {
-  // Sin el aviso de umbral: el bloque del puntaje, justo arriba, ya dice que el
+  // Sin el aviso de umbral: el bloque del puntaje, justo abajo, ya dice que el
   // nivel está en el borde. Repetido, era la misma advertencia dos veces en
   // doscientos píxeles. En el tablero del equipo sí va, porque ahí no está el
   // bloque de puntaje de cada persona.
@@ -298,7 +552,7 @@ function bloqueCategorias(pf) {
   return `
     <section class="section" aria-labelledby="t-cat">
       <div class="section__head">
-        <h2 class="section__title" id="t-cat">Cada categoría contra lo que el cargo espera</h2>
+        <h2 class="section__title" id="t-cat">Nivel por categoría frente al cargo</h2>
       </div>
       ${g}
     </section>`;
@@ -335,8 +589,8 @@ function bloqueMatriz(pf) {
         <p class="text-sm">${esc(m.descripcion)}</p>
         <p class="text-sm"><strong>Recomendación:</strong> ${esc(m.recomendacion)}</p>
         <p class="text-xs text-muted">
-          Desempeño ${m.desempeno.toFixed(1)} (${esc(EJE_MATRIZ[m.x].toLowerCase())}) ·
-          Potencial ${m.potencial.toFixed(1)} (${esc(EJE_MATRIZ[m.y].toLowerCase())}), de 1 a 5${
+          Desempeño ${fmtNum(m.desempeno)} (${esc(EJE_MATRIZ[m.x].toLowerCase())}) ·
+          Potencial ${fmtNum(m.potencial)} (${esc(EJE_MATRIZ[m.y].toLowerCase())}), de 1 a 5${
           pf.cumplimiento ? ` · ${pf.cumplimiento.cumple} de ${pf.cumplimiento.total} habilidades en el nivel que su cargo espera` : ''}.
         </p>
       </div>
@@ -413,13 +667,13 @@ function filasBrechas(lista) {
               <span class="text-sm">
                 Hoy <b>${esc(h.nivel_label ?? '—')}</b>, el cargo espera <b>${esc(h.nivel_esperado_label)}</b>
               </span>
-              ${scoreHtml(h.promedio, { label: `Promedio en ${h.nombre}` })}
+              ${h.promedio !== null ? scoreHtml(h.promedio, { label: `Desempeño en ${h.nombre}` }) : ''}
             </span>
           </div>`).join('')}
       </div>`;
 }
 
-function tablaEvaluadores(pf, { lider = false } = {}) {
+function tablaEvaluadores(pf, { lider = false, ajeno = false, comentarios = false } = {}) {
   const filas = pf.habilidades;
   if (!filas.length) return '';
 
@@ -428,58 +682,65 @@ function tablaEvaluadores(pf, { lider = false } = {}) {
       <div class="section__head">
         <h2 class="section__title" id="t-detalle">Habilidad por habilidad</h2>
       </div>
-      <p class="section__note">
-        Cuando falta un evaluador su peso se reparte entre los presentes, así que el
-        promedio es válido pero parcial. La columna lo marca.
-      </p>
+      <p class="section__note">Notas de desempeño de 1 a 5. Los tres evaluadores pesan lo mismo.</p>
       <div class="table-wrap table-wrap--sticky">
         <table class="table">
           <caption class="sr-only">
-            Cada habilidad del cargo con el puntaje de cada evaluador, de 1 a 5, el
+            Cada habilidad del cargo con la nota de cada evaluador, de 1 a 5, el
             promedio, el nivel de hoy, el esperado y la brecha.
           </caption>
+          <colgroup span="2"></colgroup>
+          <colgroup span="4"></colgroup>
+          <colgroup span="3"></colgroup>
           <thead>
             <tr>
-              <th scope="col">Habilidad</th>
-              <th scope="col">Categoría</th>
-              <th scope="col" class="table__cell--numeric">${lider ? 'Autoevaluación' : 'Tú'}</th>
+              <th scope="col" rowspan="2">Habilidad</th>
+              <th scope="col" rowspan="2">Categoría</th>
+              <th scope="colgroup" colspan="4">Desempeño, de 1 a 5</th>
+              <th scope="colgroup" colspan="3">Nivel</th>
+            </tr>
+            <tr>
+              <th scope="col" class="table__cell--numeric">${lider || ajeno ? 'Autoevaluación' : 'Tú'}</th>
               <th scope="col" class="table__cell--numeric">${lider ? 'Tú (líder)' : 'Líder'}</th>
-              <th scope="col" class="table__cell--numeric">Pares</th>
-              <th scope="col">Promedio (1 a 5)</th>
+              <th scope="col" class="table__cell--numeric">Par</th>
+              <th scope="col">Promedio</th>
               <th scope="col">Hoy</th>
               <th scope="col">Esperado</th>
               <th scope="col">Brecha</th>
             </tr>
           </thead>
           <tbody>
-            ${filas.map((h, i) => filaHabilidad(h, i)).join('')}
+            ${filas.map((h, i) => filaHabilidad(h, i, { comentarios, lider })).join('')}
           </tbody>
         </table>
       </div>
     </section>`;
 }
 
-function filaHabilidad(h, i) {
+function filaHabilidad(h, i, { comentarios = false, lider = false } = {}) {
   const id = `nivel-${i}`;
-  const tieneDetalle = Boolean(h.nivel_descripcion);
+  const coms = comentarios ? Object.entries(h.comentarios ?? {}) : [];
+  const tieneDetalle = Boolean(h.nivel_descripcion) || coms.length > 0;
+  const quien = { employee: lider ? 'Autoevaluación' : 'La persona', leader: lider ? 'Tú (líder)' : 'Líder', peer: 'Par' };
 
   return `
     <tr class="table__row">
-      <td>
+      <th scope="row" class="table__rowhead">
         <div>${esc(h.nombre)}</div>
         <div class="insignias">
           ${!h.completo && h.evaluadores_faltantes.length
             ? '<span class="badge badge--warning">Parcial</span>' : ''}
           ${tieneDetalle ? `
             <button type="button" class="btn btn--ghost btn--sm"
-                    aria-expanded="false" aria-controls="${id}">Qué es «${esc(h.nivel_label)}»<span class="sr-only"> en ${esc(h.nombre)}</span></button>` : ''}
+                    aria-expanded="false" aria-controls="${id}">${coms.length
+                      ? `${icon('message', { size: 14 })} Comentarios (${coms.length})` : `Qué es «${esc(h.nivel_label)}»`}<span class="sr-only"> en ${esc(h.nombre)}</span></button>` : ''}
         </div>
-      </td>
+      </th>
       <td class="text-sm">${esc(etiquetaTipo(h.tipo))}</td>
-      <td data-numeric class="table__cell--numeric">${fmt(h.puntajes.employee)}</td>
-      <td data-numeric class="table__cell--numeric">${fmt(h.puntajes.leader)}</td>
-      <td data-numeric class="table__cell--numeric">${fmt(h.puntajes.peer)}</td>
-      <td>${scoreHtml(h.promedio, { label: `Promedio en ${h.nombre}` })}</td>
+      <td data-numeric class="table__cell--numeric">${fmtNum(h.puntajes.employee)}</td>
+      <td data-numeric class="table__cell--numeric">${fmtNum(h.puntajes.leader)}</td>
+      <td data-numeric class="table__cell--numeric">${fmtNum(h.puntajes.peer)}</td>
+      <td>${scoreHtml(h.promedio, { label: `Desempeño en ${h.nombre}` })}</td>
       <td class="text-sm">${esc(h.nivel_label ?? '—')}</td>
       <td class="text-sm">${esc(h.nivel_esperado_label ?? '—')}</td>
       <td>${gapHtml(h.severidad, { esperado: h.nivel_esperado_label, escalones: h.escalones })
@@ -489,79 +750,22 @@ function filaHabilidad(h, i) {
       <tr class="table__detail" id="${id}" hidden>
         <td colspan="9">
           <div class="table__detail__inner">
-            <p class="label-micro">Nivel ${esc(h.nivel_label)}</p>
-            <p class="text-sm detalle-nivel">
-              ${esc(h.nivel_descripcion)}
-            </p>
+            ${coms.map(([r, t]) => `
+              <p><span class="label-micro">${esc(quien[r] ?? r)}</span>
+                <span class="text-sm">· nota <b class="numeric">${fmtNum(h.puntajes[r])}</b></span></p>
+              <p class="text-sm detalle-nivel">${esc(t)}</p>`).join('')}
+            ${h.nivel_descripcion ? `
+              <p><span class="label-micro">Nivel</span> <span class="text-sm">${esc(h.nivel_label)}</span></p>
+              <p class="text-sm detalle-nivel">${esc(h.nivel_descripcion)}</p>` : ''}
           </div>
         </td>
       </tr>` : ''}`;
 }
 
-/* --------------------------------------------------------------- simulador */
-
-function bloqueSimulador(p) {
-  const pf = perfil(p.id);
-
-  return `
-    <section class="section" aria-labelledby="t-sim">
-      <div class="section__head">
-        <h2 class="section__title" id="t-sim">Simular otro escenario</h2>
-        <span class="badge badge--neutral" data-contador role="status">Sin cambios</span>
-      </div>
-      <p class="section__note">
-        Cambia el nivel de una habilidad y el puntaje total se recalcula arriba. Sirve
-        para entender de qué depende el resultado antes de una conversación:
-        <b>ninguna modificación se guarda</b> ni afecta la evaluación real.
-      </p>
-      <div class="toolbar">
-        <span class="toolbar__grow text-xs text-muted">
-          El nivel elegido reemplaza el consolidado de los tres evaluadores.
-        </span>
-        <button type="button" class="btn btn--secondary btn--sm" data-reiniciar disabled>
-          Volver a los datos reales
-        </button>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <caption class="sr-only">
-            Habilidades del cargo con un selector para simular otro nivel observado.
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Habilidad</th>
-              <th scope="col">Categoría</th>
-              <th scope="col">Esperado</th>
-              <th scope="col">Hoy</th>
-              <th scope="col">Simular</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${pf.habilidades.map((h, i) => `
-              <tr class="table__row">
-                <td>${esc(h.nombre)}</td>
-                <td class="text-sm">${esc(etiquetaTipo(h.tipo))}</td>
-                <td class="text-sm">${esc(h.nivel_esperado_label ?? '—')}</td>
-                <td class="text-sm">${esc(h.nivel_label ?? 'sin evaluar')}</td>
-                <td>
-                  <label class="sr-only" for="sim-${i}">Simular nivel de ${esc(h.nombre)}</label>
-                  <select class="select" id="sim-${i}" data-simular="${esc(h.skill_id)}">
-                    <option value="">Sin cambio</option>
-                    ${NIVELES.map((n) => `
-                      <option value="${PUNTAJE_DE_NIVEL[n]}">${esc(NIVEL_ES[n])}</option>`).join('')}
-                  </select>
-                </td>
-              </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
-    </section>`;
-}
-
 /* ------------------------------------------------------------------- plan */
 
 function bloquePlan(personaId) {
-  const n = planesDe(personaId).length;
+  const n = planDe(personaId).length;
   return `
     <section class="section" aria-labelledby="t-plan">
       <div class="section__head">
@@ -569,8 +773,8 @@ function bloquePlan(personaId) {
         ${n ? `<a class="btn btn--primary btn--sm" href="#/plan/${esc(personaId)}">Ver mi plan</a>` : ''}
       </div>
       <p class="section__note">${n
-        ? `Tu líder propuso ${n === 1 ? 'un plan' : `${n} planes`} a partir de estas brechas.`
-        : 'Tu líder todavía no ha propuesto un plan. Cuando lo haga, aparecerá aquí.'}</p>
+        ? `Tienes ${n === 1 ? 'una prioridad' : `${n} prioridades`} en tu plan 70/20/10. Desde ahí marcas cómo vas.`
+        : 'Tu líder todavía no armó tu plan. Lo hacen juntos después de esta evaluación.'}</p>
     </section>`;
 }
 
@@ -589,7 +793,6 @@ function conectarDetalles(raiz) {
 }
 
 const etiquetaTipo = (t) => (CATEGORIAS.find((c) => c.key === t)?.label ?? t ?? '');
-const fmt = (v) => (v === null || v === undefined ? '—' : Number(v).toFixed(1));
 
 const sinCargo = () => emptyState({
   title: 'Todavía no tienes cargo asignado',

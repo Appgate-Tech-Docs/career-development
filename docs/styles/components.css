@@ -202,10 +202,20 @@
 .btn--danger:hover:not(:disabled) { background: var(--color-danger-text); color: var(--color-text-inverse); }
 
 .btn--sm {
+  position: relative;
   min-height: 32px;
   padding: 0 var(--space-xs);
   font-size: var(--text-xs);
   border-radius: var(--radius-sm);
+}
+/* Se ve de 32px pero se toca en 44 (--target-min): una franja invisible
+   arriba y abajo amplía el área sin cambiar el tamaño visual. Con el botón ya
+   en 44px o más, el cálculo da 0 y no agrega nada. */
+.btn--sm::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - var(--target-min)) / 2));
 }
 
 .btn--block { width: 100%; }
@@ -507,6 +517,7 @@
 }
 
 .score-total__escala { font-size: var(--text-sm); color: var(--color-text-muted); }
+.score-total__requerido { margin-top: var(--space-2xs); color: var(--color-text-muted); }
 /* La frase que impide leer el total como veredicto: se lee al mismo nivel que
    el texto, no como nota al pie. */
 .score-total__cumple { font-size: var(--text-base); color: var(--color-text); }
@@ -704,6 +715,8 @@
    además el motivo escrito, así que el color no es la única señal. */
 .table__row--atencion { background: var(--color-warning-subtle); }
 .table__row--atencion:hover { background: var(--color-warning-subtle-hover); }
+/* Sobre el ámbar del hover, el azul de los enlaces quedaba bajo 4.5:1. */
+.table__row--atencion a:not(.btn) { color: var(--color-primary-hover); }
 
 .table__cell--numeric { text-align: end; }
 .table__cell--tight   { width: 1%; white-space: nowrap; }
@@ -885,6 +898,12 @@
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%234F566C' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right var(--space-xs) center;
+}
+
+/* Selector compacto para filas de tabla y pasos. 44px en pantallas chicas. */
+.select--sm { min-height: var(--target-min); font-size: var(--text-sm); }
+@media (min-width: 40rem) {
+  .select--sm { min-height: 36px; padding-block: var(--space-3xs); }
 }
 
 /* Error state: red border AND an icon AND a message tied to the field via
@@ -1626,3 +1645,146 @@
   .card, .table-wrap { border-color: #999; box-shadow: none; break-inside: avoid; }
   body { background: #FFFFFF; }
 }
+
+/* =========================================================================
+   Modelo V6: pasos de la evaluación, nota de 1 a 5 y plan 70/20/10
+   ========================================================================= */
+
+/* Texto, estado y acción en columnas alineadas entre pasos: con subgrid, cada
+   fila usa las pistas de la lista; sin subgrid, pistas fijas que dan casi lo
+   mismo. */
+.pasos {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) 7rem minmax(10rem, auto);
+  gap: var(--space-2xs) var(--space-sm);
+}
+.paso {
+  grid-column: 1 / -1;
+  display: grid; grid-template-columns: minmax(0, 1fr) 7rem minmax(10rem, auto);
+  align-items: center; gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+@supports (grid-template-columns: subgrid) {
+  .paso { grid-template-columns: subgrid; }
+}
+/* Solo el borde: la etiqueta «Ahora» y aria-current dicen cuál es. Un fondo
+   azul claro se comía el contorno de esa misma etiqueta. */
+.paso--actual { border-color: var(--color-primary); }
+.paso__texto { display: grid; gap: var(--space-3xs); min-width: 0; }
+.paso__titulo {
+  display: flex; align-items: center; gap: var(--space-2xs); flex-wrap: wrap;
+  font-weight: var(--weight-semibold); color: var(--color-text-heading);
+}
+.paso__lista { margin: 0; padding-left: var(--space-md); }
+.paso__estado { display: flex; }
+.paso__accion { display: flex; justify-content: flex-end; }
+.paso__par { grid-column: 1 / -1; display: flex; gap: var(--space-2xs); align-items: center; flex-wrap: wrap; }
+.paso__par[hidden] { display: none; }
+.paso__par .select { max-width: 18rem; }
+@media (max-width: 48rem) {
+  .pasos, .paso { grid-template-columns: minmax(0, 1fr) auto; }
+  .paso__accion { grid-column: 1 / -1; justify-content: flex-start; }
+  .paso__accion:empty { display: none; }
+}
+
+/* Evaluación aprobada: los pasos se pliegan a una línea con lo que queda (el plan). */
+.paso-resumen {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+}
+.paso-resumen__texto { margin: 0; flex: 1 1 24rem; }
+.paso-detalle { margin-top: var(--space-xs); }
+.paso-detalle > summary {
+  display: flex; align-items: center; min-height: var(--target-min);
+  cursor: pointer; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-primary-text);
+}
+.paso-detalle > summary:hover { text-decoration: underline; }
+.paso-detalle > .pasos { margin-top: var(--space-2xs); }
+
+/* Fondo y borde vienen de .card.card--sunken; aquí solo el ritmo interno. */
+.wizard__referencia { display: grid; gap: var(--space-3xs); margin-block: var(--space-sm); padding: var(--space-sm) var(--space-md); }
+.nota { margin-block: var(--space-md) var(--space-sm); }
+.nota__fila { display: flex; align-items: center; gap: var(--space-md); }
+.nota__rango { flex: 1; accent-color: var(--color-primary); min-height: var(--target-min); cursor: pointer; transition: opacity var(--duration-base) var(--ease-in-out); }
+/* Sin nota todavía: el deslizador no aparenta un valor ni un tramo lleno. */
+.nota__rango[data-vacio] { accent-color: var(--color-border-strong); opacity: 0.6; }
+.nota__numero { width: 6rem; text-align: center; font-size: var(--text-xl); font-weight: var(--weight-medium); }
+.nota__concepto { min-height: 1.5em; margin-top: var(--space-3xs); color: var(--color-text-muted); }
+
+/* Cierre del asistente: ícono en verde de éxito y acciones centradas. */
+.wizard__hecho-icono { color: var(--color-success-text); }
+.wizard__hecho-acciones { justify-content: center; margin-top: var(--space-2xs); }
+
+/* En pantallas bajas «Atrás / Siguiente» quedaba bajo el pliegue después del
+   comentario; se fija abajo, como la barra de envío de la revisión. */
+@media (max-height: 45rem) {
+  .wizard__card + .wizard__nav {
+    position: sticky; bottom: 0; z-index: 2;
+    padding-block: var(--space-xs);
+    background: var(--color-canvas); border-top: 1px solid var(--color-border);
+  }
+}
+
+
+.prioridad { display: grid; gap: var(--space-md); margin-bottom: var(--space-md); }
+.prioridad__cabeza { display: grid; gap: var(--space-3xs); }
+/* Tres columnas con las filas compartidas (subgrid): título, ayuda, sugerencia
+   o cursos, propuesta y estado quedan a la misma altura en las tres. En una
+   columna, cada acción va entera y separada de la siguiente. */
+.prioridad__acciones { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); }
+.prioridad__accion { display: grid; gap: var(--space-2xs); align-content: start; }
+@media (min-width: 60rem) {
+  .prioridad__acciones { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--space-md); row-gap: var(--space-2xs); }
+  @supports (grid-template-rows: subgrid) {
+    .prioridad__accion { grid-row: span 5; grid-template-rows: subgrid; }
+  }
+}
+.prioridad__accion .field { margin: 0; }
+.prioridad__sugerencia { padding: var(--space-xs) var(--space-sm); background: var(--color-surface-sunken); border-radius: var(--radius-sm); }
+.card--sunken .prioridad__sugerencia { background: var(--color-surface); }
+.prioridad__sugerencia p { margin: 0; }
+.prioridad__sugerencia-texto.is-recortada {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden;
+}
+.prioridad__ver-mas { margin-top: var(--space-3xs); }
+.prioridad__propuesta { margin: 0; white-space: pre-line; }
+.prioridad__cursos-zona { display: grid; gap: var(--space-2xs); align-content: start; }
+.prioridad__cursos { margin: 0; padding-left: var(--space-md); display: grid; gap: var(--space-3xs); }
+.prioridad__cursos li { display: flex; align-items: center; gap: var(--space-2xs); justify-content: space-between; }
+.prioridad__curso { display: grid; gap: var(--space-xs); align-content: start; justify-items: start; }
+.prioridad__curso-nuevo { display: grid; gap: var(--space-2xs); justify-self: stretch; }
+.prioridad__curso-nuevo[hidden] { display: none; }
+.prioridad__estado { align-self: end; margin: 0; }
+.prioridad__pie { justify-content: flex-start; align-items: center; }
+.prioridad__sucio { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-warning-text); }
+.prioridad__sucio[hidden] { display: none; }
+
+.plan-vista__candidatas { margin-top: var(--space-sm); }
+.plan-vista__candidatas > summary {
+  display: inline-flex; align-items: center; gap: var(--space-2xs); min-height: var(--target-min);
+  padding: var(--space-3xs) var(--space-2xs); border-radius: var(--radius-sm);
+  list-style: none; cursor: pointer; font-weight: var(--weight-semibold); color: var(--color-primary-text);
+  transition: background-color var(--duration-base) var(--ease-out);
+}
+.plan-vista__candidatas > summary::-webkit-details-marker { display: none; }
+.plan-vista__candidatas > summary:hover { background: var(--color-info-subtle); text-decoration: underline; }
+.plan-vista__candidatas > summary:active { background: var(--color-surface-hover); }
+.plan-vista__candidatas > summary:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+.plan-vista__flecha { flex: none; transition: transform var(--duration-base) var(--ease-out); }
+.plan-vista__candidatas[open] .plan-vista__flecha { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) {
+  .plan-vista__candidatas > summary, .plan-vista__flecha { transition: none; }
+}
+@media print {
+  .plan-vista__candidatas, .prioridad__pie, .prioridad__curso, .prioridad__ver-mas, .plan-vista__imprimir, .volver { display: none !important; }
+  .prioridad__sugerencia-texto.is-recortada { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
+  .prioridad { break-inside: avoid; }
+}
+
+/* Sugerencia con IA en el plan */
+.prioridad__ia { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; margin-top: var(--space-2xs); }
+.prioridad__cursos-ia { margin-bottom: var(--space-xs); }
+.prioridad__cursos-ia .label-micro { margin-bottom: var(--space-3xs); }

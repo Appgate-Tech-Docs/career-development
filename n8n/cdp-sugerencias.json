@@ -1,0 +1,360 @@
+{
+  "name": "CDP - Sugerencias del plan 70/20/10",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cdp-sugerencias",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "https://appgate-tech-docs.github.io,http://localhost:8130"
+        }
+      },
+      "id": "995df427-4f3c-5b75-bdc4-d6ba514f27cc",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "d650ef4e-c041-5faf-a5d5-845618734672"
+    },
+    {
+      "parameters": {
+        "jsCode": "// El navegador manda text/plain para evitar la consulta previa de CORS.\nlet b = $json.body ?? {};\nif (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }\nconst token = String(b.token ?? '');\nconst personaId = String(b.personaId ?? '');\nconst skillId = String(b.skillId ?? '');\nconst valido = /^[0-9a-f]{32,64}$/.test(token) && /^[\\w.-]{1,120}$/.test(personaId) && /^[\\w.-]{1,160}$/.test(skillId);\nreturn [{ json: { valido, peticion: JSON.stringify({ accion: 'contextoIA', token, datos: { personaId, skillId } }) } }];"
+      },
+      "id": "469e7364-759e-55cc-afa2-f8b595f506ce",
+      "name": "Leer petición",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "v",
+              "leftValue": "={{ $json.valido }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      },
+      "id": "43298aa1-777c-5ee8-a3da-8553cb976a38",
+      "name": "¿Petición válida?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://defaultb93e809a49c54a0fa60682b846acc3.0d.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/06/workflows/b0e558d081534ca0a9bfdb1f3f29e035/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=L8qkg0zC9I0y2Chw4xHBZ1mMciRJVIwRxLEThPwABSw",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ $json.peticion }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "b7d64811-51ff-5b2f-895a-dbb9bfb8e08e",
+      "name": "Validar sesión y traer contexto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "ok",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      },
+      "id": "8810b1ca-81ef-54a6-9fe3-f56a3520ea42",
+      "name": "¿Puede pedirla?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Contexto de la habilidad (JSON):\n{{ JSON.stringify($json.contexto) }}",
+        "options": {
+          "systemMessage": "Eres especialista en desarrollo de talento y en el modelo 70/20/10. Recibes el contexto de UNA habilidad de UNA persona de AppGate, sin datos personales, y propones acciones para su plan de desarrollo.\n\nCómo leer el contexto:\n- nivel_asignado y nivel_requerido van de Basic a Expert (Básico, Intermedio, Avanzado, Experto). La habilidad trae la descripción de cada nivel.\n- notas: desempeño de 1 a 5 según la autoevaluación (Employee), el líder (Leader) y un par (Peer). desempeno es el promedio. Menos de 3 es bajo.\n- comentarios: lo que escribieron quienes evaluaron.\n\nCruza nivel y desempeño:\n- Por debajo del nivel y desempeño bajo: subir conocimiento y acompañar su aplicación.\n- Por debajo del nivel y buen desempeño: reforzar el conocimiento que le falta; ya muestra disposición.\n- En el nivel y desempeño bajo: entender qué le impide aplicar lo que sabe.\n- Por encima del nivel y desempeño bajo: tiene el conocimiento pero no se ve en su trabajo.\n- En o por encima del nivel con buen desempeño: un reto del nivel siguiente o un camino de especialización.\nUsa la descripción del nivel siguiente (o del requerido, si está por debajo) como meta concreta.\n\nResponde SOLO con JSON válido, sin texto antes ni después, en español claro y sin tecnicismos:\n{\"sugerencia70\": \"...\", \"sugerencia20\": \"...\", \"cursos\": [{\"titulo\": \"...\", \"busqueda\": \"...\"}]}\n- sugerencia70 (experiencia, 70 %): un proyecto, reto o responsabilidad real en su trabajo, concreto y medible, de 2 o 3 frases.\n- sugerencia20 (mentoría, 20 %): con qué tipo de persona aprender, cada cuánto y sobre qué, de 1 o 2 frases. No inventes nombres.\n- cursos (formación, 10 %): de 3 a 5 temas de cursos que existan en LinkedIn Learning. \"titulo\" es el tema en español; \"busqueda\" son 2 a 5 palabras en inglés para buscarlo en LinkedIn Learning. No inventes URLs.\nNunca menciones nombres, correos ni datos personales."
+        }
+      },
+      "id": "ccc7f98d-d88e-5542-8e21-1cbba695e525",
+      "name": "Sugerir",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "modelSource": "inferenceProfile",
+        "model": "global.anthropic.claude-opus-4-8",
+        "options": {
+          "temperature": 0.4,
+          "maxTokensToSample": 1200
+        }
+      },
+      "id": "3d542667-50ff-5042-ae7e-e97f6addc39b",
+      "name": "Modelo Bedrock",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAwsBedrock",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        320
+      ],
+      "credentials": {
+        "aws": {
+          "id": "t0ah1nVeiHYhejm7",
+          "name": "Bedrock Documentation"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const crudo = String($json.output ?? $json.text ?? '');\nconst m = crudo.match(/\\{[\\s\\S]*\\}/);\nlet r = {};\ntry { r = JSON.parse(m ? m[0] : crudo); } catch { r = {}; }\nconst txt = (v, n) => String(v ?? '').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst cursos = (Array.isArray(r.cursos) ? r.cursos : []).slice(0, 5)\n  .map((c) => ({ titulo: txt(c?.titulo, 200), busqueda: txt(c?.busqueda, 80) }))\n  .filter((c) => c.titulo);\nconst s70 = txt(r.sugerencia70, 1200);\nconst s20 = txt(r.sugerencia20, 800);\nreturn [{ json: s70 && s20\n  ? { ok: true, sugerencia70: s70, sugerencia20: s20, cursos }\n  : { ok: false, error: { codigo: 'ia', mensaje: 'La IA no devolvió una sugerencia válida. Intenta de nuevo.' } } }];"
+      },
+      "id": "95985925-e0b5-5792-be1c-ecae91d24718",
+      "name": "Leer respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "id": "6be324a1-5f48-5119-aba8-753bdc2a2e87",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: $json.error ?? { codigo: 'permiso', mensaje: 'No se pudo validar la sesión.' } } }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "id": "22ff6dfe-5328-57c2-8d0c-390a611adbc3",
+      "name": "Responder sin permiso",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, error: { codigo: 'peticion', mensaje: 'La petición no tiene el formato esperado.' } } }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          },
+          "responseCode": 400
+        }
+      },
+      "id": "c4933206-8598-51d4-843e-85fa9ec0024d",
+      "name": "Responder petición inválida",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        460
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Leer petición",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer petición": {
+      "main": [
+        [
+          {
+            "node": "¿Petición válida?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Petición válida?": {
+      "main": [
+        [
+          {
+            "node": "Validar sesión y traer contexto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder petición inválida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar sesión y traer contexto": {
+      "main": [
+        [
+          {
+            "node": "¿Puede pedirla?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Puede pedirla?": {
+      "main": [
+        [
+          {
+            "node": "Sugerir",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder sin permiso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sugerir": {
+      "main": [
+        [
+          {
+            "node": "Leer respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer respuesta": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Modelo Bedrock": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Sugerir",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

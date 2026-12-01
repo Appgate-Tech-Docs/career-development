@@ -101,10 +101,6 @@
 
 .cambios-lista { margin: 0 0 var(--space-sm); padding-left: var(--space-md); font-size: var(--text-sm); }
 
-.select--sm { min-height: var(--target-min); font-size: var(--text-sm); }
-@media (min-width: 40rem) {
-  .select--sm { min-height: 36px; padding-block: var(--space-3xs); }
-}
 
 /* ----------------------------------------------------------------- tablas */
 
@@ -240,3 +236,33 @@ ul.audit { margin: 0; padding: 0; list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   .subnav__link, .chip__quitar, .cargo__resumen, .cargo__flecha { transition: none; }
 }
+
+/* Importar Excel */
+.importar__zona {
+  display: grid; justify-items: center; gap: var(--space-2xs); text-align: center; cursor: pointer;
+  padding: var(--space-xl) var(--space-md);
+  border: 2px dashed var(--color-border-strong); border-radius: var(--radius-lg);
+  background: var(--color-surface); color: var(--color-text);
+  transition: border-color var(--duration-base) var(--ease-out), background-color var(--duration-base) var(--ease-out);
+}
+.importar__zona:hover, .importar__zona--encima { border-color: var(--color-primary); background: var(--color-surface-hover); }
+.importar__zona:active { border-color: var(--color-primary-active); background: var(--color-surface-sunken); }
+.importar__zona:focus-within { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+.importar__zona svg { color: var(--color-primary); }
+/* Mientras se lee o se carga: la zona no recibe archivos. */
+.importar__zona[aria-disabled="true"],
+.importar__zona[aria-disabled="true"]:hover,
+.importar__zona[aria-disabled="true"]:active {
+  cursor: not-allowed; opacity: 0.6;
+  border-color: var(--color-border-strong); background: var(--color-surface);
+}
+/* La casilla de cada fila: toda la celda de 44 px responde al toque. */
+.importar__incluir { min-width: var(--target-min); justify-content: center; align-items: center; padding: 0; }
+.importar__incluir input { margin: 0; }
+.importar__incluir:has(input:disabled) { cursor: not-allowed; }
+.importar__aprobar { margin-top: var(--space-md); }
+.importar__resultado { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2xs); }
+.importar__resultado svg { width: 1em; height: 1em; vertical-align: -0.125em; }
+#t-resultado:focus { outline: none; }
+#t-resultado:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+@media (prefers-reduced-motion: reduce) { .importar__zona { transition: none; } }

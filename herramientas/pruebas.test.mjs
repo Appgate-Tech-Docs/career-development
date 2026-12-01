@@ -40,6 +40,13 @@ function entrarComo(correo) {
 
 const ids = (lista) => lista.map((p) => p.id).sort();
 
+/** Habilidades del cargo de una persona, según lo que ve quien pregunta. */
+function skillsDe(d, personaId) {
+  const p = d.personas.find((x) => x.id === personaId);
+  return d.cargos.find((c) => c.id === p.cargo_id).habilidades.map((h) => h.skill_id);
+}
+const todas = (skills, valor) => Object.fromEntries(skills.map((s) => [s, valor]));
+
 /* ------------------------------------------------------------- ingreso */
 
 test('un correo que no existe recibe la misma respuesta y ningún correo', () => {
@@ -113,34 +120,65 @@ test('una líder ve a sus reportes directos y a nadie de otro equipo', () => {
   assert.equal(d.administracion, undefined);
 });
 
-test('nadie ve quién lo evaluó como par, ni los correos de otros', () => {
-  const t = entrarComo('marcela.duarte@example.com');
+test('con la evaluación aprobada, la persona ve las notas de los tres sin quién ni comentarios', () => {
+  const t = entrarComo('andres.villalba@example.com');
   const d = r('inicio', {}, t);
   const ajenas = d.evaluaciones.filas.filter((e) => e[4] !== 'yo');
   assert.ok(ajenas.length > 0);
   assert.ok(ajenas.every((e) => e[4] === ''), 'el evaluador ajeno debe llegar vacío');
-  assert.ok(d.personas.filter((p) => p.id !== 'marcela-duarte').every((p) => p.correo === undefined));
+  assert.ok(ajenas.every((e) => e[5] === ''), 'los comentarios ajenos no llegan a la persona');
+  assert.deepEqual([...new Set(d.evaluaciones.filas.map((e) => e[2]))].sort(), ['Employee', 'Leader', 'Peer']);
+  assert.equal(d.progreso['andres-villalba'].aprobada, true);
+  assert.equal(d.progreso['andres-villalba'].par_id, null, 'la persona no sabe quién fue su par');
+  assert.ok(d.personas.filter((p) => p.id !== 'andres-villalba').every((p) => p.correo === undefined));
+  // Su plan llega, sin las sugerencias.
+  assert.ok(d.prioridades.length > 0);
+  assert.ok(d.prioridades.every((x) => !('sugerencia70' in x)));
 });
 
-test('a un par solo le llegan sus propias respuestas sobre la persona que evalúa', () => {
-  const t = entrarComo('camilo.estrada@example.com');
+test('evaluación ciega: sin aprobar, la persona solo ve lo suyo; el líder no ve lo ajeno hasta que los tres terminan', () => {
+  const sergio = r('inicio', {}, entrarComo('sergio.maldonado@example.com'));
+  assert.ok(sergio.evaluaciones.filas.every((e) => e[4] === 'yo'));
+  assert.equal(sergio.prioridades.length, 0);
+
+  // Sergio: autoevaluación y líder enviadas, falta el par.
+  const camilo = r('inicio', {}, entrarComo('camilo.estrada@example.com'));
+  const deSergio = camilo.evaluaciones.filas.filter((e) => e[0] === 'sergio-maldonado');
+  assert.ok(deSergio.length > 0 && deSergio.every((e) => e[4] === 'yo' && e[2] === 'Leader'));
+  assert.equal(camilo.progreso['sergio-maldonado'].completa, false);
+  assert.ok(camilo.progreso['sergio-maldonado'].Employee > 0, 'el líder sí ve que la persona ya envió');
+  assert.equal(camilo.progreso['sergio-maldonado'].par_id, 'julian-arboleda');
+
+  // Lorena: los tres terminaron. Rocío ve todo, con comentarios y sin quién.
+  const rocio = r('inicio', {}, entrarComo('rocio.tamayo@example.com'));
+  const deLorena = rocio.evaluaciones.filas.filter((e) => e[0] === 'lorena-cespedes');
+  assert.deepEqual([...new Set(deLorena.map((e) => e[2]))].sort(), ['Employee', 'Leader', 'Peer']);
+  assert.ok(deLorena.some((e) => e[5]), 'llegan los comentarios de las notas bajas');
+  assert.equal(rocio.progreso['lorena-cespedes'].completa, true);
+  // Nivelación: la ve el líder.
+  assert.ok(rocio.nivelacion.filas.some((n) => n[0] === 'lorena-cespedes'));
+});
+
+test('a un par solo le llegan sus propias respuestas, y no ve la nivelación', () => {
+  const t = entrarComo('tomas.bedoya@example.com');
   const d = r('inicio', {}, t);
-  const rocio = d.evaluaciones.filas.filter((e) => e[0] === 'rocio-tamayo');
-  assert.ok(rocio.length > 0);
-  assert.ok(rocio.every((e) => e[4] === 'yo'));
+  const deLorena = d.evaluaciones.filas.filter((e) => e[0] === 'lorena-cespedes');
+  assert.ok(deLorena.length > 0);
+  assert.ok(deLorena.every((e) => e[4] === 'yo' && e[2] === 'Peer'));
+  assert.ok(!d.nivelacion.filas.some((n) => n[0] === 'lorena-cespedes'));
+  assert.equal(d.progreso['lorena-cespedes'], undefined);
 });
 
 test('no se puede evaluar a alguien fuera del alcance, aunque se pida a mano', () => {
   const t = entrarComo('rocio.tamayo@example.com');
-  const e = r('guardarEvaluacion', { evaluadoId: 'claudia-ferrer', respuestas: { f159: 4 } }, t);
+  const e = r('guardarEvaluacion', { evaluadoId: 'claudia-ferrer', respuestas: { 'f-support-x': 4 } }, t);
   assert.equal(e.error.codigo, 'permiso');
 });
 
 test('el rol sale de la relación, no de la petición; reenviar no duplica', () => {
   const t = entrarComo('rocio.tamayo@example.com');
   const d = r('inicio', {}, t);
-  const cargo = d.cargos.find((c) => c.id === d.personas.find((p) => p.id === 'marcela-duarte').cargo_id);
-  const resp = Object.fromEntries(cargo.habilidades.map((h) => [h.skill_id, 3]));
+  const resp = todas(skillsDe(d, 'marcela-duarte'), 3);
   const antes = tablas.Evaluaciones.valores.length;
   const g = r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', rol: 'Employee', respuestas: resp }, t);
   assert.equal(g.rol, 'Leader');
@@ -150,10 +188,62 @@ test('el rol sale de la relación, no de la petición; reenviar no duplica', () 
   assert.ok(despues >= antes);
 });
 
-test('puntajes fuera de rango y habilidades ajenas al cargo se rechazan', () => {
+test('notas: de 1 a 5 con un decimal; bajo 3 exigen comentario; habilidades ajenas se rechazan', () => {
   const t = entrarComo('rocio.tamayo@example.com');
-  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { f159: 9 } }, t).error.codigo, 'datos');
+  const [sid] = skillsDe(r('inicio', {}, t), 'marcela-duarte');
+  const g = (v) => r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: v } }, t);
+  assert.equal(g(9).error.codigo, 'datos');
+  assert.equal(g(0).error.codigo, 'datos', 'el 0 no existe: el mínimo es 1');
+  assert.equal(g(3.25).error.codigo, 'datos', 'un solo decimal');
+  assert.equal(g({ puntaje: 2.4 }).error.codigo, 'comentario');
+  assert.equal(g({ puntaje: 2.4, comentario: 'Escaló casos simples durante el trimestre.' }).ok, true);
+  assert.equal(g({ puntaje: '3,7' }).ok, true, 'acepta coma decimal');
   assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { 'no-existe': 3 } }, t).error.codigo, 'datos');
+});
+
+test('nivelación: solo el líder la asigna, con niveles válidos', () => {
+  const rocio = entrarComo('rocio.tamayo@example.com');
+  const skills = skillsDe(r('inicio', {}, rocio), 'marcela-duarte');
+  assert.equal(r('guardarNivelacion', { personaId: 'marcela-duarte', niveles: { [skills[0]]: 'Genius' } }, rocio).error.codigo, 'datos');
+  const ok = r('guardarNivelacion', { personaId: 'marcela-duarte', niveles: todas(skills, 'Intermediate') }, rocio);
+  assert.equal(ok.cambios, skills.length);
+  const marcela = entrarComo('marcela.duarte@example.com');
+  assert.equal(r('guardarNivelacion', { personaId: 'marcela-duarte', niveles: todas(skills, 'Expert') }, marcela).error.codigo, 'permiso');
+  assert.ok(r('inicio', {}, marcela).nivelacion.filas.some((n) => n[0] === 'marcela-duarte'), 'la persona ve sus niveles');
+});
+
+test('el par lo elige el líder; cambiarlo anula lo que calificó el anterior', () => {
+  const rocio = entrarComo('rocio.tamayo@example.com');
+  assert.equal(r('elegirPar', { evaluadoId: 'marcela-duarte', evaluadorId: 'marcela-duarte' }, rocio).error.codigo, 'datos');
+  assert.equal(r('elegirPar', { evaluadoId: 'marcela-duarte', evaluadorId: 'rocio-tamayo' }, rocio).error.codigo, 'datos', 'el líder no es par');
+  assert.equal(r('elegirPar', { evaluadoId: 'marcela-duarte', evaluadorId: 'ivan-restrepo' }, rocio).cambios, 1);
+  const ivan = entrarComo('ivan.restrepo@example.com');
+  const skills = skillsDe(r('inicio', {}, ivan), 'marcela-duarte');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: todas(skills, 4) }, ivan).rol, 'Peer');
+
+  const cambio = r('elegirPar', { evaluadoId: 'marcela-duarte', evaluadorId: 'tomas-bedoya' }, rocio);
+  assert.equal(cambio.anuladas, skills.length);
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: todas(skills, 4) }, ivan).error.codigo, 'permiso');
+  const camilo = entrarComo('camilo.estrada@example.com');
+  assert.equal(r('elegirPar', { evaluadoId: 'marcela-duarte', evaluadorId: 'sergio-maldonado' }, camilo).error.codigo, 'permiso');
+});
+
+test('aprobar: solo con los tres completos; después la persona ve sus notas y nadie puede editar', () => {
+  const rocio = entrarComo('rocio.tamayo@example.com');
+  assert.equal(r('aprobarEvaluacion', { personaId: 'ivan-restrepo' }, rocio).error.codigo, 'incompleta');
+  const lorena = entrarComo('lorena.cespedes@example.com');
+  assert.ok(r('inicio', {}, lorena).evaluaciones.filas.every((e) => e[4] === 'yo'));
+  assert.equal(r('aprobarEvaluacion', { personaId: 'lorena-cespedes' }, lorena).error.codigo, 'permiso');
+
+  assert.equal(r('aprobarEvaluacion', { personaId: 'lorena-cespedes' }, rocio).ok, true);
+  const d = r('inicio', {}, lorena);
+  assert.deepEqual([...new Set(d.evaluaciones.filas.map((e) => e[2]))].sort(), ['Employee', 'Leader', 'Peer']);
+  const skills = skillsDe(d, 'lorena-cespedes');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'lorena-cespedes', respuestas: todas(skills, 4) }, lorena).error.codigo, 'aprobada');
+
+  const admin = entrarComo('fabian.otero@example.com');
+  assert.equal(r('admin.reabrirEvaluacion', { personaId: 'lorena-cespedes', motivo: 'prueba' }, admin).cambios, 1);
+  assert.ok(r('inicio', {}, lorena).evaluaciones.filas.every((e) => e[4] === 'yo'), 'reabierta vuelve a ser ciega');
 });
 
 test('las acciones de administración se niegan a quien no es admin', () => {
@@ -242,6 +332,9 @@ test('anular la evaluación de un evaluador la saca del cálculo y queda auditad
   assert.ok(a.cambios > 0);
   const d2 = r('inicio', {}, admin);
   assert.ok(!d2.evaluaciones.filas.some((e) => e[0] === 'lorena-cespedes' && e[2] === 'Peer' && e[4] === evaluador));
+  assert.equal(r('inicio', {}, admin).progreso['lorena-cespedes'].completa, false, 'sin el par, la evaluación deja de estar completa');
+  r('admin.anularEvaluacion', { evaluadoId: 'lorena-cespedes', evaluadorId: evaluador, rol: 'Peer', anulada: false }, admin);
+  assert.equal(r('inicio', {}, admin).progreso['lorena-cespedes'].completa, true);
 });
 
 test('ocultar una habilidad la saca de los cargos para todos menos el admin', () => {
@@ -261,18 +354,44 @@ test('ronda cerrada: no se aceptan evaluaciones', () => {
   const admin = entrarComo('fabian.otero@example.com');
   r('admin.actualizar', { entidad: 'config', id: 'ronda_abierta', cambios: { valor: false } }, admin);
   const t = entrarComo('rocio.tamayo@example.com');
-  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { f159: 3 } }, t).error.codigo, 'ronda');
+  const [sid] = skillsDe(r('inicio', {}, t), 'marcela-duarte');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 3 } }, t).error.codigo, 'ronda');
   r('admin.actualizar', { entidad: 'config', id: 'ronda_abierta', cambios: { valor: true } }, admin);
 });
 
-test('planes: el líder crea y borra (oculta) el plan de un reporte; otro líder no puede', () => {
+test('plan: hasta dos prioridades activas por categoría, propuesta propia y estados', () => {
   const t = entrarComo('rocio.tamayo@example.com');
-  const p = r('guardarPlan', { personaId: 'marcela-duarte', titulo: 'Crecer a L2', objetivo: 'x', propuesta: 'y', skillIds: ['f159'] }, t);
-  assert.equal(p.ok, true);
+  const d = r('inicio', {}, t);
+  // Iván no tiene la evaluación completa: todavía no hay plan.
+  const [sidIvan] = skillsDe(d, 'ivan-restrepo');
+  const base = { propuesta70: 'Proyecto real', propuesta20: 'Mentoría con Tomás' };
+  assert.equal(r('guardarPrioridad', { personaId: 'ivan-restrepo', skillId: sidIvan, ...base }, t).error.codigo, 'incompleta');
+
+  const funciones = skillsDe(d, 'lorena-cespedes').filter((s) => d.catalogo.find((h) => h.id === s).tipo === 'Funcion');
+  const sug = { sugerencia70: 'Liderar un proyecto de mejora del equipo.', sugerencia20: 'Mentoría quincenal.' };
+  const copia = r('guardarPrioridad', { personaId: 'lorena-cespedes', skillId: funciones[0], ...sug,
+    propuesta70: 'liderar un proyecto de mejora del equipo', propuesta20: 'Con Tomás, cada quince días' }, t);
+  assert.equal(copia.error.codigo, 'copia', 'copiar la sugerencia no vale');
+
+  const a = r('guardarPrioridad', { personaId: 'lorena-cespedes', skillId: funciones[0], ...sug, ...base,
+    cursos10: [{ titulo: 'Curso A', url: 'https://www.linkedin.com/learning/curso-a' }, { titulo: 'Raro', url: 'https://malo.example.com' }] }, t);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.prioridad.cursos10[1].url, '', 'solo enlaces de LinkedIn');
+  assert.equal(r('guardarPrioridad', { personaId: 'lorena-cespedes', skillId: funciones[1], ...base }, t).ok, true);
+  assert.equal(r('guardarPrioridad', { personaId: 'lorena-cespedes', skillId: funciones[2], ...base }, t).error.codigo, 'cupo');
+
+  // Cancelar las tres acciones libera el cupo.
+  for (const metodo of ['70', '20', '10']) r('estadoPrioridad', { id: a.prioridad.id, metodo, estado: 'Cancelado' }, t);
+  assert.equal(r('guardarPrioridad', { personaId: 'lorena-cespedes', skillId: funciones[2], ...base }, t).ok, true);
+  assert.equal(r('estadoPrioridad', { id: a.prioridad.id, metodo: '70', estado: 'En curso' }, t).error.codigo, 'cupo');
+
+  // La persona avanza su plan, pero no lo cancela. Otro líder no lo toca.
+  const andres = entrarComo('andres.villalba@example.com');
+  const suya = r('inicio', {}, andres).prioridades[0];
+  assert.equal(r('estadoPrioridad', { id: suya.id, metodo: '20', estado: 'En curso' }, andres).ok, true);
+  assert.equal(r('estadoPrioridad', { id: suya.id, metodo: '20', estado: 'Cancelado' }, andres).error.codigo, 'permiso');
   const camilo = entrarComo('camilo.estrada@example.com');
-  assert.equal(r('borrarPlan', { id: p.plan.id }, camilo).error.codigo, 'permiso');
-  assert.equal(r('borrarPlan', { id: p.plan.id }, t).ok, true);
-  assert.ok(!r('inicio', {}, t).planes.some((x) => x.id === p.plan.id));
+  assert.equal(r('borrarPrioridad', { id: suya.id }, camilo).error.codigo, 'permiso');
 });
 
 test('persona y rol de administración se guardan juntos: si algo falla, no se guarda nada', () => {
@@ -343,4 +462,55 @@ test('main lee el libro, responde y escribe al final (como dentro de Excel)', ()
   assert.equal(v.respuesta.ok, false);
   const t = tablas.Codigos;
   assert.equal(t.valores[antes][t.columnas.indexOf('intentos')], 1, 'el intento fallido no quedó escrito en la celda');
+});
+
+/* ------------------------------------------------------------ importación */
+
+test('importar un Excel: niveles, notas, par, plan y aprobación; reimportar reemplaza', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const d = r('inicio', {}, admin);
+  const skills = skillsDe(d, 'claudia-ferrer');
+  const datos = {
+    personaId: 'claudia-ferrer', archivo: 'Claudia.xlsx', parId: 'ximena-robledo', aprobar: true,
+    niveles: todas(skills, 'Intermediate'),
+    notas: { Employee: todas(skills, 4), Leader: todas(skills, 3.5), Peer: todas(skills, 2.5) },
+    comentarios: { Peer: { [skills[0]]: 'Del Excel' } },
+    prioridades: [{ skillId: skills[0], propuesta70: 'Proyecto', propuesta20: 'Mentoría', cursos10: ['Curso X'], estado70: 'In process' }],
+  };
+  assert.equal(r('admin.importar', { ...datos, parId: '' }, admin).error.codigo, 'datos', 'notas del par sin par elegido');
+  const a = r('admin.importar', datos, admin);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.notas, skills.length * 3);
+  assert.equal(a.aprobada, true);
+  const despues = r('inicio', {}, admin);
+  assert.equal(despues.progreso['claudia-ferrer'].completa, true);
+  assert.equal(despues.progreso['claudia-ferrer'].aprobada, true);
+  const plan = despues.prioridades.filter((x) => x.persona_id === 'claudia-ferrer');
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].estado70, 'En curso');
+  assert.equal(plan[0].cursos10[0].titulo, 'Curso X');
+
+  const filasAntes = tablas.Evaluaciones.valores.length;
+  r('admin.importar', { ...datos, aprobar: false }, admin);
+  assert.equal(tablas.Evaluaciones.valores.length, filasAntes, 'reimportar no duplica notas');
+  assert.equal(r('inicio', {}, admin).prioridades.filter((x) => x.persona_id === 'claudia-ferrer').length, 1, 'ni prioridades');
+  const rocio = entrarComo('rocio.tamayo@example.com');
+  assert.equal(r('admin.importar', datos, rocio).error.codigo, 'permiso');
+});
+
+/* ------------------------------------------------------------- IA (n8n) */
+
+test('contexto para la IA: solo el líder, sin nombres, y deja auditoría', () => {
+  const rocio = entrarComo('rocio.tamayo@example.com');
+  const d = r('inicio', {}, rocio);
+  const [sid] = skillsDe(d, 'lorena-cespedes');
+  const c = r('contextoIA', { personaId: 'lorena-cespedes', skillId: sid }, rocio);
+  assert.equal(c.ok, true, JSON.stringify(c));
+  assert.ok(c.contexto.habilidad.nombre && c.contexto.nivel_requerido);
+  assert.ok(c.contexto.notas.Peer !== null);
+  assert.ok(!JSON.stringify(c).includes('Céspedes') && !JSON.stringify(c).includes('@'), 'sin nombres ni correos');
+  assert.equal(r('contextoIA', { personaId: 'ivan-restrepo', skillId: skillsDe(d, 'ivan-restrepo')[0] }, rocio).error.codigo, 'incompleta');
+  const lorena = entrarComo('lorena.cespedes@example.com');
+  assert.equal(r('contextoIA', { personaId: 'lorena-cespedes', skillId: sid }, lorena).error.codigo, 'permiso');
+  assert.equal(r('contextoIA', {}, 'x'.repeat(48)).error.codigo, 'sesion');
 });

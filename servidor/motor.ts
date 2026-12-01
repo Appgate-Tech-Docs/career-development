@@ -267,7 +267,8 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
 /** Las tablas que el motor usa; `main` las lee todas al empezar. */
 const TABLAS = [
   'Config', 'Modelo', 'Habilidades', 'Cargos', 'CargoHabilidades', 'Equipos', 'Personas',
-  'Administradores', 'Pares', 'Evaluaciones', 'Planes', 'Codigos', 'Sesiones', 'Auditoria',
+  'Administradores', 'Pares', 'Nivelacion', 'Evaluaciones', 'Cierres', 'Prioridades',
+  'Codigos', 'Sesiones', 'Auditoria',
 ];
 
 /* -------------------------------------------------------------------------
@@ -308,9 +309,14 @@ function despachar(ctx: Contexto, p: Peticion): Salida {
   switch (accion) {
     case 'salir': return sinCorreo(salir(ctx, u));
     case 'inicio': return sinCorreo(inicio(ctx, u));
+    case 'guardarNivelacion': return sinCorreo(guardarNivelacion(ctx, u, d));
     case 'guardarEvaluacion': return sinCorreo(guardarEvaluacion(ctx, u, d));
-    case 'guardarPlan': return sinCorreo(guardarPlan(ctx, u, d));
-    case 'borrarPlan': return sinCorreo(borrarPlan(ctx, u, d));
+    case 'elegirPar': return sinCorreo(elegirPar(ctx, u, d));
+    case 'aprobarEvaluacion': return sinCorreo(aprobarEvaluacion(ctx, u, d));
+    case 'guardarPrioridad': return sinCorreo(guardarPrioridad(ctx, u, d));
+    case 'estadoPrioridad': return sinCorreo(estadoPrioridad(ctx, u, d));
+    case 'borrarPrioridad': return sinCorreo(borrarPrioridad(ctx, u, d));
+    case 'contextoIA': return sinCorreo(contextoIA(ctx, u, d));
     default: break;
   }
 
@@ -323,6 +329,8 @@ function despachar(ctx: Contexto, p: Peticion): Salida {
       case 'admin.par': return sinCorreo(adminPar(ctx, u, d));
       case 'admin.administrador': return sinCorreo(adminAdministrador(ctx, u, d));
       case 'admin.anularEvaluacion': return sinCorreo(adminAnularEvaluacion(ctx, u, d));
+      case 'admin.reabrirEvaluacion': return sinCorreo(adminReabrir(ctx, u, d));
+      case 'admin.importar': return sinCorreo(adminImportar(ctx, u, d));
       case 'admin.auditoria': return sinCorreo(adminAuditoria(ctx, d));
       default: break;
     }
@@ -636,18 +644,54 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     return s;
   });
 
-  // Evaluaciones. De uno mismo y de los reportes: todas, sin decir quién
-  // evaluó (salvo lo que evaluó uno mismo). De un par: solo lo que uno le dio.
-  const completas = new Set<string>([u.id, ...misReportes.map((p) => texto(p.id))]);
+  // Evaluaciones: ciegas hasta que los tres terminan (ver guia/MODELO-V6.md).
+  // - Lo que uno mismo calificó: siempre, con su comentario.
+  // - Sobre un reporte: todo, con comentarios, cuando los tres terminaron.
+  // - Sobre uno mismo: las notas de los tres, sin comentarios, cuando el líder aprobó.
+  // - Quien administra: todo.
+  const misReportesIds = new Set<string>(misReportes.map((p) => texto(p.id)));
+  const estados = new Map<string, EstadoEvaluacion>();
+  const estadoDe = (id: string): EstadoEvaluacion => {
+    let s = estados.get(id);
+    if (!s) { s = estadoEvaluacion(ctx, id); estados.set(id, s); }
+    return s;
+  };
   const evals: Valor[][] = [];
   for (const e of ctx.filas('Evaluaciones')) {
     if (texto(e.ronda_id) !== ronda || verdadero(e.anulada)) continue;
     const evaluado = texto(e.evaluado_id);
     const evaluador = texto(e.evaluador_id);
     const mio = evaluador === u.id;
-    if (!admin && !(completas.has(evaluado) || (mio && rel.has(evaluado)))) continue;
-    evals.push([evaluado, texto(e.skill_id), texto(e.rol), Number(e.puntaje), admin ? evaluador : mio ? 'yo' : '']);
+    let ver = admin || (mio && rel.has(evaluado));
+    let conComentario = admin || mio;
+    if (!ver && misReportesIds.has(evaluado) && estadoDe(evaluado).completa) { ver = true; conComentario = true; }
+    if (!ver && evaluado === u.id && estadoDe(evaluado).aprobada) ver = true;
+    if (!ver) continue;
+    evals.push([evaluado, texto(e.skill_id), texto(e.rol), Number(e.puntaje),
+      admin ? evaluador : mio ? 'yo' : '', conComentario ? texto(e.comentario) : '']);
   }
+
+  // Avance de cada evaluación visible: quién ya envió, sin decir qué puso.
+  const progreso: { [id: string]: unknown } = {};
+  for (const p of personasFuente) {
+    const id = texto(p.id);
+    if (!admin && id !== u.id && !misReportesIds.has(id)) continue;
+    if (!texto(p.cargo_id)) continue;
+    const s = estadoDe(id);
+    progreso[id] = {
+      habilidades: s.habilidades, Employee: s.Employee, Leader: s.Leader, Peer: s.Peer,
+      completa: s.completa, aprobada: s.aprobada, aprobada_ts: s.aprobadaTs || null,
+      // Quién es el par solo lo sabe quien lo eligió (el líder) y la administración.
+      par_id: admin || misReportesIds.has(id) ? (s.parId || null) : null,
+    };
+  }
+
+  // Nivelación: la ven la persona, su líder y la administración. El par no.
+  const completas = new Set<string>([u.id, ...misReportesIds]);
+  const nivelacion: Valor[][] = ctx.filas('Nivelacion')
+    .filter((n) => texto(n.ronda_id) === ronda && NIVELES.indexOf(texto(n.nivel)) >= 0
+      && (admin || completas.has(texto(n.persona_id))))
+    .map((n) => [texto(n.persona_id), texto(n.skill_id), texto(n.nivel)]);
 
   // Cargos y habilidades: los de las personas visibles; todo para quien administra.
   const vigentes = new Set(ctx.filas('Habilidades').filter(habilidadVigente).map((h) => texto(h.id)));
@@ -661,9 +705,15 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     .filter((h) => (admin ? true : skillsUsadas.has(texto(h.id))))
     .map((h) => salidaHabilidad(h, admin));
 
-  const planes = ctx.filas('Planes')
-    .filter((x) => !verdadero(x.oculto) && (admin || completas.has(texto(x.persona_id))))
-    .map((x) => salidaPlan(ctx, x));
+  // El plan: el líder y la administración lo ven siempre; la persona, desde que
+  // su evaluación está aprobada, y sin las sugerencias.
+  const prioridades = ctx.filas('Prioridades')
+    .filter((x) => texto(x.ronda_id) === ronda && !verdadero(x.oculto))
+    .filter((x) => {
+      const pid = texto(x.persona_id);
+      return admin || misReportesIds.has(pid) || (pid === u.id && estadoDe(pid).aprobada);
+    })
+    .map((x) => salidaPrioridad(ctx, x, admin || misReportesIds.has(texto(x.persona_id))));
 
   const equiposVistos = new Set<string>(personasSalida.map((p) => texto(p.equipo_id)).filter(Boolean));
   equiposQueLidera(ctx, u.id).forEach((id) => equiposVistos.add(id));
@@ -708,10 +758,27 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     cargos,
     personas: personasSalida,
     equipos,
-    evaluaciones: { columnas: ['persona_id', 'skill_id', 'rol', 'puntaje', 'evaluador'], filas: evals },
-    planes,
+    evaluaciones: { columnas: ['persona_id', 'skill_id', 'rol', 'puntaje', 'evaluador', 'comentario'], filas: evals },
+    nivelacion: { columnas: ['persona_id', 'skill_id', 'nivel'], filas: nivelacion },
+    progreso,
+    prioridades,
     areas_con_cargos: Array.from(new Set(ctx.filas('Cargos').filter((c) => !verdadero(c.oculto)).map((c) => texto(c.area)))),
   };
+
+  // Quien lidera elige el par de cada reporte entre la gente activa de la
+  // empresa: llega solo el nombre y el área, nada más.
+  // Dónde pedir sugerencias a la IA (n8n). Vive en la hoja Config y no en el
+  // código publicado: solo lo recibe quien arma planes.
+  if (misReportes.length || admin) {
+    const ia = texto(ctx.config('ia_url', ''));
+    // https siempre; http solo para el servidor local de desarrollo.
+    if (/^https:\/\//.test(ia) || /^http:\/\/localhost:\d+\//.test(ia)) respuesta.ia_url = ia;
+  }
+  if (misReportes.length) {
+    respuesta.candidatos_par = ctx.filas('Personas')
+      .filter((p) => visible(p) && texto(p.id) !== u.id)
+      .map((p) => ({ id: texto(p.id), nombre: texto(p.nombre), area: texto(p.area) }));
+  }
 
   if (admin) {
     respuesta.administracion = {
@@ -723,46 +790,169 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   return respuesta;
 }
 
-/** El nombre del autor va resuelto: quien lee su plan no siempre recibe a su líder entre las personas. */
-function salidaPlan(ctx: Contexto, x: Fila): { [k: string]: unknown } {
-  const autor = ctx.filas('Personas').find((p) => texto(p.id) === texto(x.autor_id));
+/* -------------------------------------------------------------------------
+   Estado de una evaluación
+   -------------------------------------------------------------------------
+   Completa = la persona, su líder y su par calificaron todas las habilidades
+   del cargo. Solo entonces el líder ve lo de los otros y puede aprobar.
+   ------------------------------------------------------------------------- */
+
+interface EstadoEvaluacion {
+  habilidades: number;
+  Employee: number;
+  Leader: number;
+  Peer: number;
+  liderId: string;
+  parId: string;
+  completa: boolean;
+  aprobada: boolean;
+  aprobadaTs: number;
+}
+
+/** Habilidades vigentes del cargo de una persona. */
+function habilidadesDelCargo(ctx: Contexto, p: Fila): Set<string> {
+  const cargoId = texto(p.cargo_id);
+  const vigentes = new Set(ctx.filas('Habilidades').filter(habilidadVigente).map((h) => texto(h.id)));
+  return new Set(ctx.filas('CargoHabilidades')
+    .filter((x) => texto(x.cargo_id) === cargoId && NIVELES.indexOf(texto(x.nivel_esperado)) >= 0 && vigentes.has(texto(x.skill_id)))
+    .map((x) => texto(x.skill_id)));
+}
+
+/** El par vigente de una persona en la ronda: hay uno solo. */
+function parDe(ctx: Contexto, evaluadoId: string): string {
+  const ronda = rondaActiva(ctx);
+  const activos = ctx.filas('Pares')
+    .filter((x) => texto(x.evaluado_id) === evaluadoId && texto(x.ronda_id) === ronda && verdadero(x.activo))
+    .filter((x) => { const p = persona(ctx, texto(x.evaluador_id)); return p !== null && visible(p); });
+  // Si una hoja editada a mano deja dos activos, vale el último escrito.
+  const ultimo = activos[activos.length - 1];
+  return ultimo ? texto(ultimo.evaluador_id) : '';
+}
+
+function cierreDe(ctx: Contexto, personaId: string): Fila | null {
+  const ronda = rondaActiva(ctx);
+  return ctx.filas('Cierres').find((c) => texto(c.ronda_id) === ronda && texto(c.persona_id) === personaId && verdadero(c.activo)) ?? null;
+}
+
+function estadoEvaluacion(ctx: Contexto, personaId: string): EstadoEvaluacion {
+  const p = persona(ctx, personaId);
+  const ronda = rondaActiva(ctx);
+  const delCargo = p ? habilidadesDelCargo(ctx, p) : new Set<string>();
+  const liderId = p ? liderDe(ctx, p) : '';
+  const parId = parDe(ctx, personaId);
+  // Cada rol cuenta solo lo de quien hoy ocupa ese rol: si el líder cambia el
+  // par, lo que calificó el anterior no completa la evaluación.
+  const autorDe: { [rol: string]: string } = { Employee: personaId, Leader: liderId, Peer: parId };
+  const vistos: { [rol: string]: Set<string> } = { Employee: new Set(), Leader: new Set(), Peer: new Set() };
+  for (const e of ctx.filas('Evaluaciones')) {
+    if (texto(e.ronda_id) !== ronda || texto(e.evaluado_id) !== personaId || verdadero(e.anulada)) continue;
+    const rol = texto(e.rol);
+    if (!vistos[rol] || !autorDe[rol] || texto(e.evaluador_id) !== autorDe[rol]) continue;
+    if (delCargo.has(texto(e.skill_id))) vistos[rol].add(texto(e.skill_id));
+  }
+  const n = delCargo.size;
+  const cierre = cierreDe(ctx, personaId);
   return {
-    id: texto(x.id), persona_id: texto(x.persona_id), titulo: texto(x.titulo), objetivo: texto(x.objetivo),
-    propuesta: texto(x.propuesta), skill_ids: texto(x.skill_ids).split(',').map((s) => s.trim()).filter(Boolean),
-    autor_id: texto(x.autor_id), autor: autor ? texto(autor.nombre) : '', ts_creado: Number(x.ts_creado) || null, ts_editado: Number(x.ts_editado) || null,
+    habilidades: n,
+    Employee: vistos.Employee.size, Leader: vistos.Leader.size, Peer: vistos.Peer.size,
+    liderId, parId,
+    completa: n > 0 && vistos.Employee.size === n && vistos.Leader.size === n && vistos.Peer.size === n,
+    aprobada: Boolean(cierre),
+    aprobadaTs: cierre ? Number(cierre.ts) : 0,
   };
 }
 
+function exigirAbierta(ctx: Contexto, personaId: string): void {
+  if (!verdadero(ctx.config('ronda_abierta', true))) fallar('ronda', 'La ronda está cerrada: ya no se pueden hacer cambios.');
+  if (cierreDe(ctx, personaId)) fallar('aprobada', 'Esta evaluación ya está aprobada. Para cambiarla, pide a la administración que la reabra.');
+}
+
+/** Solo el líder de la persona (o quien administra) actúa sobre su evaluación como líder. */
+function exigirLider(ctx: Contexto, u: Usuario, personaId: string, que: string): Fila {
+  const p = persona(ctx, personaId);
+  if (!p) fallar('datos', 'Esa persona no existe.');
+  if (!u.admin && relacion(ctx, u, personaId) !== 'reporte') fallar('permiso', `Solo el líder de esta persona puede ${que}.`);
+  return p as Fila;
+}
+
 /* -------------------------------------------------------------------------
-   Evaluaciones
+   Nivelación: el líder asigna el nivel actual de cada habilidad
+   ------------------------------------------------------------------------- */
+
+function guardarNivelacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const p = exigirLider(ctx, u, personaId, 'asignar los niveles');
+  exigirAbierta(ctx, personaId);
+  const delCargo = habilidadesDelCargo(ctx, p);
+  if (!delCargo.size) fallar('cargo', 'Esta persona no tiene un cargo con habilidades.');
+  const niveles = (d.niveles ?? {}) as { [skill: string]: unknown };
+  const ronda = rondaActiva(ctx);
+  let cambios = 0;
+  for (const sid of Object.keys(niveles)) {
+    if (!delCargo.has(sid)) fallar('datos', `La habilidad ${sid} no es del cargo de esta persona.`);
+    const nivel = texto(niveles[sid]);
+    if (nivel && NIVELES.indexOf(nivel) < 0) fallar('datos', `Nivel inválido para ${sid}.`);
+    const f = ctx.filas('Nivelacion').find((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId && texto(x.skill_id) === sid);
+    if (f && texto(f.nivel) === nivel) continue;
+    if (f) {
+      f.nivel = nivel; f.autor_id = u.id; f.ts = ctx.ahora; f.fecha = fechaLegible(ctx.ahora);
+      ctx.marcar('Nivelacion', f);
+    } else if (nivel) {
+      ctx.agregar('Nivelacion', { ronda_id: ronda, persona_id: personaId, skill_id: sid, nivel, autor_id: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora) });
+    } else continue;
+    cambios += 1;
+  }
+  if (cambios) {
+    auditar(ctx, u, {
+      accion: 'nivelacion.guardar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
+      equipo_id: texto(p.equipo_id), detalle: `${cambios} niveles asignados o cambiados`,
+    });
+  }
+  return { ok: true, cambios };
+}
+
+/* -------------------------------------------------------------------------
+   Evaluación de desempeño: notas de 1 a 5, en pasos de 0,1
    ------------------------------------------------------------------------- */
 
 const ROL_POR_RELACION: { [r: string]: string } = { yo: 'Employee', reporte: 'Leader', par: 'Peer' };
+const NOTA_CON_COMENTARIO = 3;
+
+/** Una nota válida o null. Acepta coma decimal: es lo que escribe la gente acá. */
+function nota(v: unknown): number | null {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  if (!Number.isFinite(n) || n < 1 || n > 5) return null;
+  const redondeada = Math.round(n * 10) / 10;
+  return Math.abs(redondeada - n) < 1e-9 ? redondeada : null;
+}
 
 function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
-  if (!verdadero(ctx.config('ronda_abierta', true))) fallar('ronda', 'La ronda está cerrada: ya no se pueden enviar evaluaciones.');
   const evaluadoId = texto(d.evaluadoId);
   const r = relacion(ctx, u, evaluadoId);
   // El rol sale de la relación, no de la petición: nadie puede declararse
-  // líder de alguien para que su evaluación pese más.
+  // líder de alguien para cambiar lo que ve.
   if (!r) fallar('permiso', 'No tienes una evaluación asignada sobre esta persona.');
+  // Un par que dejó de serlo (el líder eligió a otro) ya no puede enviar.
+  if (r === 'par' && parDe(ctx, evaluadoId) !== u.id) fallar('permiso', 'Ya no eres el par asignado de esta persona.');
+  exigirAbierta(ctx, evaluadoId);
   const rol = ROL_POR_RELACION[r as string];
   const evaluado = persona(ctx, evaluadoId) as Fila;
-
-  const cargoId = texto(evaluado.cargo_id);
-  const vigentes = new Set(ctx.filas('Habilidades').filter(habilidadVigente).map((h) => texto(h.id)));
-  const delCargo = new Set(ctx.filas('CargoHabilidades')
-    .filter((x) => texto(x.cargo_id) === cargoId && NIVELES.indexOf(texto(x.nivel_esperado)) >= 0 && vigentes.has(texto(x.skill_id)))
-    .map((x) => texto(x.skill_id)));
+  const delCargo = habilidadesDelCargo(ctx, evaluado);
   if (!delCargo.size) fallar('cargo', 'Esta persona no tiene un cargo con habilidades para evaluar.');
 
   const respuestas = (d.respuestas ?? {}) as { [skill: string]: unknown };
-  const limpias: { [skill: string]: number } = {};
+  const limpias: { [skill: string]: { puntaje: number; comentario: string } } = {};
   for (const sid of Object.keys(respuestas)) {
     if (!delCargo.has(sid)) fallar('datos', `La habilidad ${sid} no es del cargo de esta persona.`);
-    const n = Number(respuestas[sid]);
-    if (!Number.isInteger(n) || n < 1 || n > 5) fallar('datos', `Puntaje inválido para ${sid}: debe ser de 1 a 5.`);
-    limpias[sid] = n;
+    const crudo = respuestas[sid];
+    const obj = crudo !== null && typeof crudo === 'object' ? crudo as { [k: string]: unknown } : { puntaje: crudo };
+    const n = nota(obj.puntaje);
+    if (n === null) fallar('datos', `Nota inválida para ${sid}: va de 1 a 5, con un decimal.`);
+    const comentario = recortar(obj.comentario, 2000);
+    if ((n as number) < NOTA_CON_COMENTARIO && !comentario) {
+      fallar('comentario', `Las notas menores a ${NOTA_CON_COMENTARIO} necesitan un comentario (${texto(skillNombre(ctx, sid))}).`);
+    }
+    limpias[sid] = { puntaje: n as number, comentario };
   }
   if (!Object.keys(limpias).length) fallar('datos', 'La evaluación llegó sin respuestas.');
 
@@ -771,18 +961,20 @@ function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
     && texto(e.evaluado_id) === evaluadoId && texto(e.evaluador_id) === u.id && texto(e.rol) === rol);
   let cambiadas = 0;
   for (const sid of Object.keys(limpias)) {
+    const { puntaje, comentario } = limpias[sid];
     // Reenviar actualiza en su lugar: enviar dos veces no duplica el promedio.
     const previa = existentes.find((e) => texto(e.skill_id) === sid);
     if (previa) {
-      if (Number(previa.puntaje) !== limpias[sid] || verdadero(previa.anulada)) {
-        previa.puntaje = limpias[sid]; previa.ts = ctx.ahora; previa.fecha = fechaLegible(ctx.ahora); previa.anulada = false;
+      if (Number(previa.puntaje) !== puntaje || texto(previa.comentario) !== comentario || verdadero(previa.anulada)) {
+        previa.puntaje = puntaje; previa.comentario = comentario; previa.anulada = false;
+        previa.ts = ctx.ahora; previa.fecha = fechaLegible(ctx.ahora);
         ctx.marcar('Evaluaciones', previa);
         cambiadas += 1;
       }
     } else {
       ctx.agregar('Evaluaciones', {
         ronda_id: ronda, evaluado_id: evaluadoId, evaluador_id: u.id, rol, skill_id: sid,
-        puntaje: limpias[sid], ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), anulada: false,
+        puntaje, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), anulada: false, comentario,
       });
       cambiadas += 1;
     }
@@ -794,73 +986,258 @@ function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
     equipo_id: texto(evaluado.equipo_id),
     detalle: `${rol} · ${Object.keys(limpias).length} habilidades · ${cambiadas} con cambios`,
   });
-  return { ok: true, rol, guardadas: Object.keys(limpias).length, cambiadas };
+  const s = estadoEvaluacion(ctx, evaluadoId);
+  return { ok: true, rol, guardadas: Object.keys(limpias).length, cambiadas, completa: s.completa };
+}
+
+function skillNombre(ctx: Contexto, id: string): string {
+  const h = ctx.filas('Habilidades').find((x) => texto(x.id) === id);
+  return h ? texto(h.nombre) : id;
 }
 
 /* -------------------------------------------------------------------------
-   Planes de desarrollo
+   El par: lo elige el líder, uno por persona y ronda
    ------------------------------------------------------------------------- */
 
-function puedeVerPlanes(ctx: Contexto, u: Usuario, personaId: string): boolean {
-  if (u.admin) return true;
-  const r = relacion(ctx, u, personaId);
-  return r === 'yo' || r === 'reporte';
+function elegirPar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const evaluadoId = texto(d.evaluadoId);
+  const evaluado = exigirLider(ctx, u, evaluadoId, 'elegir su par');
+  exigirAbierta(ctx, evaluadoId);
+  return fijarPar(ctx, u, evaluado, texto(d.evaluadorId), recortar(d.motivo, 500));
 }
 
-function guardarPlan(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
-  const personaId = texto(d.personaId);
-  if (!puedeVerPlanes(ctx, u, personaId)) fallar('permiso', 'No puedes crear planes para esta persona.');
-  const titulo = recortar(d.titulo, 200);
-  if (!titulo) fallar('datos', 'El plan necesita un título.');
-  const valores: Fila = {
-    titulo,
-    objetivo: recortar(d.objetivo, 4000),
-    propuesta: recortar(d.propuesta, 20000),
-    skill_ids: (Array.isArray(d.skillIds) ? (d.skillIds as unknown[]) : []).map((s) => texto(s)).filter(Boolean).join(','),
-  };
-  const p = persona(ctx, personaId) as Fila;
-  const id = texto(d.id);
-  if (id) {
-    const plan = ctx.filas('Planes').find((x) => texto(x.id) === id && !verdadero(x.oculto));
-    if (!plan || texto(plan.persona_id) !== personaId) fallar('datos', 'El plan ya no existe.');
-    const f = plan as Fila;
-    for (const campo of Object.keys(valores)) {
-      if (texto(f[campo]) !== texto(valores[campo])) {
-        auditar(ctx, u, {
-          accion: 'plan.editar', entidad: 'plan', entidad_id: id, entidad_nombre: `${titulo} · ${texto(p.nombre)}`,
-          campo, antes: texto(f[campo]), despues: texto(valores[campo]), equipo_id: texto(p.equipo_id),
-        });
-        f[campo] = valores[campo];
+/**
+ * Deja a `evaluadorId` como único par de la persona en la ronda (vacío = sin
+ * par). Lo que el par anterior ya calificó se anula, no se borra: la
+ * administración puede restaurarlo y la auditoría muestra qué había.
+ */
+function fijarPar(ctx: Contexto, u: Usuario, evaluado: Fila, evaluadorId: string, motivo: string): Respuesta {
+  const evaluadoId = texto(evaluado.id);
+  const ronda = rondaActiva(ctx);
+  if (evaluadorId) {
+    if (evaluadorId === evaluadoId) fallar('datos', 'Nadie puede ser su propio par.');
+    const ev = persona(ctx, evaluadorId);
+    if (!ev || !visible(ev)) fallar('datos', 'El par tiene que ser una persona activa.');
+    if (evaluadorId === liderDe(ctx, evaluado)) fallar('datos', 'El líder ya evalúa como líder; el par tiene que ser otra persona.');
+  }
+  const anterior = parDe(ctx, evaluadoId);
+  if (anterior === evaluadorId) return { ok: true, cambios: 0 };
+
+  for (const x of ctx.filas('Pares')) {
+    if (texto(x.evaluado_id) === evaluadoId && texto(x.ronda_id) === ronda && verdadero(x.activo) && texto(x.evaluador_id) !== evaluadorId) {
+      x.activo = false; ctx.marcar('Pares', x);
+    }
+  }
+  if (evaluadorId) {
+    const f = ctx.filas('Pares').find((x) => texto(x.evaluador_id) === evaluadorId && texto(x.evaluado_id) === evaluadoId && texto(x.ronda_id) === ronda);
+    if (f) { f.activo = true; ctx.marcar('Pares', f); }
+    else ctx.agregar('Pares', { evaluador_id: evaluadorId, evaluado_id: evaluadoId, ronda_id: ronda, activo: true });
+  }
+  let anuladas = 0;
+  if (anterior) {
+    for (const e of ctx.filas('Evaluaciones')) {
+      if (texto(e.ronda_id) === ronda && texto(e.evaluado_id) === evaluadoId && texto(e.evaluador_id) === anterior
+        && texto(e.rol) === 'Peer' && !verdadero(e.anulada)) {
+        e.anulada = true; ctx.marcar('Evaluaciones', e); anuladas += 1;
       }
     }
-    f.ts_editado = ctx.ahora;
-    ctx.marcar('Planes', f);
-    return { ok: true, plan: salidaPlan(ctx, f) };
   }
-  const nuevo = ctx.agregar('Planes', {
-    id: `plan-${ctx.ahora.toString(36)}-${ctx.entropia.slice(0, 6) || '0'}`, persona_id: personaId, ...valores,
+  const nombre = (id: string): string => { const p = persona(ctx, id); return p ? texto(p.nombre) : ''; };
+  auditar(ctx, u, {
+    accion: evaluadorId ? 'asignar-par' : 'quitar-par', entidad: 'persona', entidad_id: evaluadoId,
+    entidad_nombre: texto(evaluado.nombre), campo: 'par evaluador', antes: nombre(anterior), despues: nombre(evaluadorId),
+    equipo_id: texto(evaluado.equipo_id),
+    detalle: [motivo, anuladas ? `${anuladas} notas del par anterior anuladas` : ''].filter(Boolean).join(' · '),
+  });
+  return { ok: true, cambios: 1, anuladas };
+}
+
+/* -------------------------------------------------------------------------
+   Aprobación: el líder cierra la evaluación y la persona ve sus números
+   ------------------------------------------------------------------------- */
+
+function aprobarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const p = exigirLider(ctx, u, personaId, 'aprobar su evaluación');
+  exigirAbierta(ctx, personaId);
+  const s = estadoEvaluacion(ctx, personaId);
+  const nivelados = new Set(ctx.filas('Nivelacion')
+    .filter((n) => texto(n.ronda_id) === rondaActiva(ctx) && texto(n.persona_id) === personaId && NIVELES.indexOf(texto(n.nivel)) >= 0)
+    .map((n) => texto(n.skill_id)));
+  const sinNivel = Array.from(habilidadesDelCargo(ctx, p)).filter((sid) => !nivelados.has(sid)).length;
+  if (sinNivel) fallar('incompleta', `Faltan ${sinNivel} habilidades por nivelar.`);
+  if (!s.completa) fallar('incompleta', 'Todavía falta que alguno de los tres termine de calificar.');
+  ctx.agregar('Cierres', { ronda_id: rondaActiva(ctx), persona_id: personaId, aprobado_por: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), activo: true });
+  auditar(ctx, u, {
+    accion: 'evaluacion.aprobar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),
+  });
+  return { ok: true };
+}
+
+function adminReabrir(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const c = cierreDe(ctx, personaId);
+  if (!c) return { ok: true, cambios: 0 };
+  c.activo = false;
+  ctx.marcar('Cierres', c);
+  const p = persona(ctx, personaId);
+  auditar(ctx, u, {
+    accion: 'evaluacion.reabrir', entidad: 'persona', entidad_id: personaId, entidad_nombre: p ? texto(p.nombre) : personaId,
+    equipo_id: p ? texto(p.equipo_id) : '', detalle: recortar(d.motivo, 500),
+  });
+  return { ok: true, cambios: 1 };
+}
+
+/* -------------------------------------------------------------------------
+   Plan 70/20/10: hasta dos prioridades activas por categoría
+   ------------------------------------------------------------------------- */
+
+const ESTADOS = ['Sin empezar', 'En curso', 'Completado', 'Cancelado'];
+const METODOS = ['70', '20', '10'];
+
+function salidaPrioridad(ctx: Contexto, x: Fila, conSugerencias: boolean): { [k: string]: unknown } {
+  const autor = persona(ctx, texto(x.autor_id));
+  let cursos: unknown = [];
+  try { cursos = JSON.parse(texto(x.cursos10) || '[]') as unknown; } catch { cursos = []; }
+  const s: { [k: string]: unknown } = {
+    id: texto(x.id), persona_id: texto(x.persona_id), categoria: texto(x.categoria), skill_id: texto(x.skill_id),
+    propuesta70: texto(x.propuesta70), propuesta20: texto(x.propuesta20), cursos10: Array.isArray(cursos) ? cursos : [],
+    estado70: texto(x.estado70) || ESTADOS[0], estado20: texto(x.estado20) || ESTADOS[0], estado10: texto(x.estado10) || ESTADOS[0],
+    autor_id: texto(x.autor_id), autor: autor ? texto(autor.nombre) : '',
+    ts_creado: Number(x.ts_creado) || null, ts_editado: Number(x.ts_editado) || null,
+  };
+  if (conSugerencias) { s.sugerencia70 = texto(x.sugerencia70); s.sugerencia20 = texto(x.sugerencia20); }
+  return s;
+}
+
+/** Igualdad «de copiar y pegar»: sin mayúsculas, tildes, espacios ni puntuación. */
+function mismoTexto(a: string, b: string): boolean {
+  const n = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return n(a).length > 0 && n(a) === n(b);
+}
+
+function activa(x: Fila): boolean {
+  return !verdadero(x.oculto) && METODOS.some((m) => texto(x[`estado${m}`]) !== 'Cancelado');
+}
+
+function guardarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const p = exigirLider(ctx, u, personaId, 'armar su plan');
+  if (!verdadero(ctx.config('ronda_abierta', true))) fallar('ronda', 'La ronda está cerrada.');
+  if (!estadoEvaluacion(ctx, personaId).completa) fallar('incompleta', 'El plan se arma cuando los tres terminaron de calificar.');
+
+  const skillId = texto(d.skillId);
+  if (!habilidadesDelCargo(ctx, p).has(skillId)) fallar('datos', 'Esa habilidad no es del cargo de esta persona.');
+  const h = ctx.filas('Habilidades').find((x) => texto(x.id) === skillId) as Fila;
+  const categoria = texto(h.tipo);
+
+  const sug70 = recortar(d.sugerencia70, 4000);
+  const sug20 = recortar(d.sugerencia20, 4000);
+  const prop70 = recortar(d.propuesta70, 4000);
+  const prop20 = recortar(d.propuesta20, 4000);
+  if (!prop70 || !prop20) fallar('datos', 'Escribe la propuesta de experiencia (70 %) y la de mentoría (20 %).');
+  if (mismoTexto(prop70, sug70) || mismoTexto(prop20, sug20)) {
+    fallar('copia', 'La propuesta no puede ser igual a la sugerencia: adáptala a lo que esta persona va a hacer de verdad.');
+  }
+  const cursos = (Array.isArray(d.cursos10) ? (d.cursos10 as unknown[]) : []).slice(0, 15).map((c) => {
+    const o = (c ?? {}) as { [k: string]: unknown };
+    const url = texto(o.url);
+    return { titulo: recortar(o.titulo, 300), url: /^https:\/\/(www\.)?linkedin\.com\//.test(url) ? recortar(url, 500) : '' };
+  }).filter((c) => c.titulo);
+
+  const ronda = rondaActiva(ctx);
+  const id = texto(d.id);
+  const propias = ctx.filas('Prioridades').filter((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId);
+  if (id) {
+    const f = propias.find((x) => texto(x.id) === id && !verdadero(x.oculto));
+    if (!f) fallar('datos', 'Esa prioridad ya no existe.');
+    const fila = f as Fila;
+    if (texto(fila.skill_id) !== skillId && propias.some((x) => x !== fila && activa(x) && texto(x.skill_id) === skillId)) {
+      fallar('datos', 'Esa habilidad ya es una prioridad activa.');
+    }
+    const valores: Fila = {
+      skill_id: skillId, categoria, sugerencia70: sug70, sugerencia20: sug20,
+      propuesta70: prop70, propuesta20: prop20, cursos10: JSON.stringify(cursos),
+    };
+    for (const campo of Object.keys(valores)) {
+      if (texto(fila[campo]) === texto(valores[campo])) continue;
+      if (campo.indexOf('propuesta') === 0 || campo === 'skill_id' || campo === 'cursos10') {
+        auditar(ctx, u, {
+          accion: 'plan.editar', entidad: 'plan', entidad_id: id, entidad_nombre: `${skillNombre(ctx, skillId)} · ${texto(p.nombre)}`,
+          campo, antes: texto(fila[campo]), despues: texto(valores[campo]), equipo_id: texto(p.equipo_id),
+        });
+      }
+      fila[campo] = valores[campo];
+    }
+    fila.ts_editado = ctx.ahora;
+    ctx.marcar('Prioridades', fila);
+    return { ok: true, prioridad: salidaPrioridad(ctx, fila, true) };
+  }
+
+  if (propias.filter((x) => activa(x) && texto(x.categoria) === categoria).length >= 2) {
+    fallar('cupo', 'Ya hay dos prioridades activas en esta categoría. Cancela una para abrir otra.');
+  }
+  if (propias.some((x) => activa(x) && texto(x.skill_id) === skillId)) fallar('datos', 'Esa habilidad ya es una prioridad activa.');
+  const nueva = ctx.agregar('Prioridades', {
+    id: `pri-${ctx.ahora.toString(36)}-${ctx.entropia.slice(0, 6) || '0'}`, ronda_id: ronda, persona_id: personaId,
+    categoria, skill_id: skillId, sugerencia70: sug70, propuesta70: prop70, estado70: ESTADOS[0],
+    sugerencia20: sug20, propuesta20: prop20, estado20: ESTADOS[0], cursos10: JSON.stringify(cursos), estado10: ESTADOS[0],
     autor_id: u.id, ts_creado: ctx.ahora, ts_editado: ctx.ahora, oculto: false,
   });
   auditar(ctx, u, {
-    accion: 'plan.crear', entidad: 'plan', entidad_id: texto(nuevo.id), entidad_nombre: `${titulo} · ${texto(p.nombre)}`,
+    accion: 'plan.crear', entidad: 'plan', entidad_id: texto(nueva.id), entidad_nombre: `${skillNombre(ctx, skillId)} · ${texto(p.nombre)}`,
     equipo_id: texto(p.equipo_id),
   });
-  return { ok: true, plan: salidaPlan(ctx, nuevo) };
+  return { ok: true, prioridad: salidaPrioridad(ctx, nueva, true) };
 }
 
-function borrarPlan(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
-  const id = texto(d.id);
-  const plan = ctx.filas('Planes').find((x) => texto(x.id) === id && !verdadero(x.oculto));
-  if (!plan) fallar('datos', 'El plan ya no existe.');
-  const f = plan as Fila;
-  if (!puedeVerPlanes(ctx, u, texto(f.persona_id))) fallar('permiso', 'No puedes borrar este plan.');
-  // Se oculta, no se borra: la auditoría tiene que poder mostrar qué había.
-  f.oculto = true;
-  ctx.marcar('Planes', f);
-  const p = persona(ctx, texto(f.persona_id));
+/** El estado de cada acción lo actualizan el líder y, con la evaluación aprobada, la persona. */
+function estadoPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const f = ctx.filas('Prioridades').find((x) => texto(x.id) === texto(d.id) && !verdadero(x.oculto));
+  if (!f) fallar('datos', 'Esa prioridad ya no existe.');
+  const fila = f as Fila;
+  const personaId = texto(fila.persona_id);
+  const r = u.admin ? 'admin' : relacion(ctx, u, personaId);
+  const puede = r === 'admin' || r === 'reporte' || (r === 'yo' && Boolean(cierreDe(ctx, personaId)));
+  if (!puede) fallar('permiso', 'No puedes cambiar este plan.');
+  const metodo = texto(d.metodo);
+  const estado = texto(d.estado);
+  if (METODOS.indexOf(metodo) < 0) fallar('datos', 'Acción inválida.');
+  if (ESTADOS.indexOf(estado) < 0) fallar('datos', 'Estado inválido.');
+  // La persona avanza su plan; cancelar una prioridad es decisión del líder.
+  if (r === 'yo' && estado === 'Cancelado') fallar('permiso', 'Solo tu líder puede cancelar una acción del plan.');
+  const campo = `estado${metodo}`;
+  const antes = texto(fila[campo]) || ESTADOS[0];
+  if (antes === estado) return { ok: true, cambios: 0 };
+  // Reactivar una cancelada no puede pasarse del cupo de la categoría.
+  if (antes === 'Cancelado' && !activa(fila)) {
+    const activas = ctx.filas('Prioridades').filter((x) => x !== fila && texto(x.ronda_id) === texto(fila.ronda_id)
+      && texto(x.persona_id) === personaId && texto(x.categoria) === texto(fila.categoria) && activa(x)).length;
+    if (activas >= 2) fallar('cupo', 'Ya hay dos prioridades activas en esta categoría.');
+  }
+  fila[campo] = estado;
+  fila.ts_editado = ctx.ahora;
+  ctx.marcar('Prioridades', fila);
+  const p = persona(ctx, personaId);
   auditar(ctx, u, {
-    accion: 'plan.borrar', entidad: 'plan', entidad_id: id, entidad_nombre: texto(f.titulo),
-    equipo_id: p ? texto(p.equipo_id) : '',
+    accion: 'plan.estado', entidad: 'plan', entidad_id: texto(fila.id),
+    entidad_nombre: `${skillNombre(ctx, texto(fila.skill_id))} · ${p ? texto(p.nombre) : ''}`,
+    campo: `estado ${metodo} %`, antes, despues: estado, equipo_id: p ? texto(p.equipo_id) : '',
+  });
+  return { ok: true, cambios: 1, prioridad: salidaPrioridad(ctx, fila, r !== 'yo') };
+}
+
+function borrarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const f = ctx.filas('Prioridades').find((x) => texto(x.id) === texto(d.id) && !verdadero(x.oculto));
+  if (!f) fallar('datos', 'Esa prioridad ya no existe.');
+  const fila = f as Fila;
+  const p = exigirLider(ctx, u, texto(fila.persona_id), 'cambiar su plan');
+  // Se oculta, no se borra: la auditoría tiene que poder mostrar qué había.
+  fila.oculto = true;
+  ctx.marcar('Prioridades', fila);
+  auditar(ctx, u, {
+    accion: 'plan.borrar', entidad: 'plan', entidad_id: texto(fila.id),
+    entidad_nombre: `${skillNombre(ctx, texto(fila.skill_id))} · ${texto(p.nombre)}`, equipo_id: texto(p.equipo_id),
   });
   return { ok: true };
 }
@@ -1070,25 +1447,13 @@ function nivelEsperado(ctx: Contexto, u: Usuario, cargoId: string, skillId: stri
   return 1;
 }
 
+/** La administración también elige el par: con las mismas reglas que el líder (uno por persona). */
 function adminPar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
-  const evaluadorId = texto(d.evaluadorId);
-  const evaluadoId = texto(d.evaluadoId);
-  const activo = verdadero(d.activo);
-  if (evaluadorId === evaluadoId) fallar('datos', 'Nadie puede ser su propio par.');
-  const evaluador = buscarEntidad(ctx, 'persona', evaluadorId);
-  const evaluado = buscarEntidad(ctx, 'persona', evaluadoId);
-  const ronda = rondaActiva(ctx);
-  const f = ctx.filas('Pares').find((x) => texto(x.evaluador_id) === evaluadorId && texto(x.evaluado_id) === evaluadoId && texto(x.ronda_id) === ronda);
-  if (f && verdadero(f.activo) === activo) return { ok: true, cambios: 0 };
-  if (f) { f.activo = activo; ctx.marcar('Pares', f); }
-  else if (activo) ctx.agregar('Pares', { evaluador_id: evaluadorId, evaluado_id: evaluadoId, ronda_id: ronda, activo: true });
-  else return { ok: true, cambios: 0 };
-  auditar(ctx, u, {
-    accion: activo ? 'asignar-par' : 'quitar-par', entidad: 'persona', entidad_id: evaluadoId,
-    entidad_nombre: texto(evaluado.nombre), campo: 'par evaluador', despues: activo ? texto(evaluador.nombre) : '',
-    antes: activo ? '' : texto(evaluador.nombre), equipo_id: texto(evaluado.equipo_id),
-  });
-  return { ok: true, cambios: 1 };
+  const evaluado = buscarEntidad(ctx, 'persona', texto(d.evaluadoId));
+  const evaluadorId = d.activo === undefined || verdadero(d.activo) ? texto(d.evaluadorId) : '';
+  // Quitar un par que no es el vigente no cambia nada.
+  if (!evaluadorId && parDe(ctx, texto(evaluado.id)) !== texto(d.evaluadorId)) return { ok: true, cambios: 0 };
+  return fijarPar(ctx, u, evaluado, evaluadorId, recortar(d.motivo, 500));
 }
 
 function adminAdministrador(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
@@ -1128,6 +1493,186 @@ function adminAnularEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unkn
     equipo_id: texto(evaluado.equipo_id),
   });
   return { ok: true, cambios: filas.length };
+}
+
+/* -------------------------------------------------------------------------
+   Contexto para la IA (sugerencias del plan)
+   -------------------------------------------------------------------------
+   Lo pide n8n, no el navegador: el navegador manda su token a n8n, n8n lo
+   reenvía acá con esta acción, y solo si quien pide es el líder de la
+   persona (o administra) recibe el contexto. Así la IA no queda abierta a
+   cualquiera que conozca la dirección de n8n.
+
+   Sin datos personales: ni nombres ni correos. Va el cargo, la habilidad,
+   los niveles, las notas por rol y los comentarios de las notas bajas.
+   ------------------------------------------------------------------------- */
+
+function contextoIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const p = exigirLider(ctx, u, personaId, 'pedir sugerencias para su plan');
+  if (!estadoEvaluacion(ctx, personaId).completa) fallar('incompleta', 'Las sugerencias se piden cuando los tres terminaron de calificar.');
+  const skillId = texto(d.skillId);
+  if (!habilidadesDelCargo(ctx, p).has(skillId)) fallar('datos', 'Esa habilidad no es del cargo de esta persona.');
+
+  // Tope por persona y hora: cada sugerencia cuesta una llamada al modelo.
+  const tope = ctx.numero('ia_max_hora', 40);
+  const recientes = ctx.filas('Auditoria').filter((a) => texto(a.actor_id) === u.id && texto(a.accion) === 'ia.sugerencia'
+    && Number(a.ts) > ctx.ahora - 3600000).length;
+  if (recientes >= tope) fallar('limite', 'Pediste muchas sugerencias en la última hora. Intenta más tarde.');
+
+  const ronda = rondaActiva(ctx);
+  const h = ctx.filas('Habilidades').find((x) => texto(x.id) === skillId) as Fila;
+  const c = ctx.filas('Cargos').find((x) => texto(x.id) === texto(p.cargo_id));
+  const req = ctx.filas('CargoHabilidades').find((x) => texto(x.cargo_id) === texto(p.cargo_id) && texto(x.skill_id) === skillId);
+  const niv = ctx.filas('Nivelacion').find((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId && texto(x.skill_id) === skillId);
+  const notas: { [rol: string]: number | null } = { Employee: null, Leader: null, Peer: null };
+  const comentarios: string[] = [];
+  const s = estadoEvaluacion(ctx, personaId);
+  const autorDe: { [rol: string]: string } = { Employee: personaId, Leader: s.liderId, Peer: s.parId };
+  for (const e of ctx.filas('Evaluaciones')) {
+    if (texto(e.ronda_id) !== ronda || texto(e.evaluado_id) !== personaId || texto(e.skill_id) !== skillId || verdadero(e.anulada)) continue;
+    const rol = texto(e.rol);
+    if (!(rol in notas) || texto(e.evaluador_id) !== autorDe[rol]) continue;
+    notas[rol] = Number(e.puntaje);
+    if (texto(e.comentario)) comentarios.push(`${rol === 'Employee' ? 'Autoevaluación' : rol === 'Leader' ? 'Líder' : 'Par'}: ${recortar(e.comentario, 600)}`);
+  }
+  const presentes = Object.keys(notas).map((k) => notas[k]).filter((v): v is number => v !== null);
+  const niveles: { [n: string]: string } = {};
+  for (const n of NIVELES) niveles[n] = texto(h[COL_NIVEL[n]]);
+
+  auditar(ctx, u, {
+    accion: 'ia.sugerencia', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
+    equipo_id: texto(p.equipo_id), detalle: texto(h.nombre),
+  });
+  return {
+    ok: true,
+    contexto: {
+      cargo: c ? texto(c.nombre) : '', area: c ? texto(c.area) : '',
+      habilidad: { nombre: texto(h.nombre), categoria: texto(h.tipo), descripcion: texto(h.descripcion), niveles },
+      nivel_asignado: niv ? texto(niv.nivel) : '', nivel_requerido: req ? texto(req.nivel_esperado) : '',
+      notas, desempeno: presentes.length ? Math.round((presentes.reduce((a, v) => a + v, 0) / presentes.length) * 10) / 10 : null,
+      comentarios,
+      idioma: 'es',
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------
+   Importación de un Excel ya diligenciado (uno por persona)
+   -------------------------------------------------------------------------
+   El archivo se lee en el navegador de quien administra; acá llega solo lo
+   leído, ya revisado en pantalla. Una petición por archivo: si uno falla, los
+   demás no se pierden. Reimportar el mismo archivo reemplaza, no duplica.
+   Es dato histórico: no se exige el comentario de las notas bajas.
+   ------------------------------------------------------------------------- */
+
+const ESTADO_EXCEL: { [k: string]: string } = {
+  'not started': 'Sin empezar', 'no started': 'Sin empezar', 'in process': 'En curso', 'in progress': 'En curso',
+  completed: 'Completado', cancelled: 'Cancelado', canceled: 'Cancelado',
+};
+
+function adminImportar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  const p = buscarEntidad(ctx, 'persona', personaId);
+  const archivo = recortar(d.archivo, 200);
+  const ronda = rondaActiva(ctx);
+
+  const cargoId = texto(d.cargoId);
+  if (cargoId && cargoId !== texto(p.cargo_id)) {
+    buscarEntidad(ctx, 'cargo', cargoId);
+    auditar(ctx, u, {
+      accion: 'editar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), campo: 'cargo_id',
+      antes: texto(p.cargo_id), despues: cargoId, equipo_id: texto(p.equipo_id), detalle: `Importación de ${archivo}`,
+    });
+    p.cargo_id = cargoId;
+    ctx.marcar('Personas', p);
+  }
+  const delCargo = habilidadesDelCargo(ctx, p);
+  if (!delCargo.size) fallar('cargo', `${texto(p.nombre)} no tiene un cargo con habilidades.`);
+  const ajena = (sid: string): void => { if (!delCargo.has(sid)) fallar('datos', `La habilidad ${sid} no es del cargo de ${texto(p.nombre)}.`); };
+
+  // Niveles
+  const niveles = (d.niveles ?? {}) as { [sid: string]: unknown };
+  let nNiveles = 0;
+  for (const sid of Object.keys(niveles)) {
+    ajena(sid);
+    const nivel = texto(niveles[sid]);
+    if (NIVELES.indexOf(nivel) < 0) continue;
+    const f = ctx.filas('Nivelacion').find((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId && texto(x.skill_id) === sid);
+    if (f) { f.nivel = nivel; f.autor_id = u.id; f.ts = ctx.ahora; f.fecha = fechaLegible(ctx.ahora); ctx.marcar('Nivelacion', f); }
+    else ctx.agregar('Nivelacion', { ronda_id: ronda, persona_id: personaId, skill_id: sid, nivel, autor_id: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora) });
+    nNiveles += 1;
+  }
+
+  // El par, si se eligió: queda como el par de la ronda.
+  const parId = texto(d.parId);
+  if (parId) fijarPar(ctx, u, p, parId, `Importación de ${archivo}`);
+  const autores: { [rol: string]: string } = { Employee: personaId, Leader: liderDe(ctx, p) || u.id, Peer: parId };
+
+  // Notas de 1 a 5
+  const notas = (d.notas ?? {}) as { [rol: string]: { [sid: string]: unknown } };
+  const comentarios = (d.comentarios ?? {}) as { [rol: string]: { [sid: string]: unknown } };
+  let nNotas = 0;
+  for (const rol of ['Employee', 'Leader', 'Peer']) {
+    const deRol = notas[rol] ?? {};
+    if (!Object.keys(deRol).length) continue;
+    if (!autores[rol]) fallar('datos', 'Hay notas del par, pero no se eligió quién es el par.');
+    for (const sid of Object.keys(deRol)) {
+      ajena(sid);
+      const n = nota(deRol[sid]);
+      if (n === null) fallar('datos', `Nota inválida en ${skillNombre(ctx, sid)} (${rol}).`);
+      const comentario = recortar((comentarios[rol] ?? {})[sid], 2000);
+      const previa = ctx.filas('Evaluaciones').find((e) => texto(e.ronda_id) === ronda && texto(e.evaluado_id) === personaId
+        && texto(e.evaluador_id) === autores[rol] && texto(e.rol) === rol && texto(e.skill_id) === sid);
+      if (previa) {
+        previa.puntaje = n as number; previa.comentario = comentario; previa.anulada = false;
+        previa.ts = ctx.ahora; previa.fecha = fechaLegible(ctx.ahora);
+        ctx.marcar('Evaluaciones', previa);
+      } else {
+        ctx.agregar('Evaluaciones', {
+          ronda_id: ronda, evaluado_id: personaId, evaluador_id: autores[rol], rol, skill_id: sid,
+          puntaje: n as number, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), anulada: false, comentario,
+        });
+      }
+      nNotas += 1;
+    }
+  }
+
+  // Plan: reemplaza las prioridades importadas antes desde este mismo archivo.
+  const prioridades = Array.isArray(d.prioridades) ? (d.prioridades as { [k: string]: unknown }[]) : [];
+  const marca = `imp-${slug(personaId)}`;
+  for (const x of ctx.filas('Prioridades')) {
+    if (texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId && texto(x.id).indexOf(marca) === 0 && !verdadero(x.oculto)) {
+      x.oculto = true; ctx.marcar('Prioridades', x);
+    }
+  }
+  let nPrioridades = 0;
+  prioridades.slice(0, 12).forEach((x, i) => {
+    const sid = texto(x.skillId);
+    ajena(sid);
+    const h = ctx.filas('Habilidades').find((y) => texto(y.id) === sid) as Fila;
+    const estado = (v: unknown): string => ESTADO_EXCEL[texto(v).toLowerCase()] ?? ESTADOS[0];
+    const cursos = (Array.isArray(x.cursos10) ? (x.cursos10 as unknown[]) : []).map((c) => ({ titulo: recortar(c, 300), url: '' })).filter((c) => c.titulo);
+    ctx.agregar('Prioridades', {
+      id: `${marca}-${ctx.ahora.toString(36)}-${i}`, ronda_id: ronda, persona_id: personaId, categoria: texto(h.tipo), skill_id: sid,
+      sugerencia70: '', propuesta70: recortar(x.propuesta70, 4000), estado70: estado(x.estado70),
+      sugerencia20: '', propuesta20: recortar(x.propuesta20, 4000), estado20: estado(x.estado20),
+      cursos10: JSON.stringify(cursos), estado10: estado(x.estado10),
+      autor_id: u.id, ts_creado: ctx.ahora, ts_editado: ctx.ahora, oculto: false,
+    });
+    nPrioridades += 1;
+  });
+
+  let aprobada = false;
+  if (verdadero(d.aprobar) && !cierreDe(ctx, personaId)) {
+    ctx.agregar('Cierres', { ronda_id: ronda, persona_id: personaId, aprobado_por: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), activo: true });
+    aprobada = true;
+  }
+  auditar(ctx, u, {
+    accion: 'importar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),
+    detalle: `${archivo}: ${nNiveles} niveles, ${nNotas} notas, ${nPrioridades} prioridades${aprobada ? ', aprobada' : ''}`,
+  });
+  return { ok: true, niveles: nNiveles, notas: nNotas, prioridades: nPrioridades, aprobada };
 }
 
 /* -------------------------------------------------------------------------

@@ -1,9 +1,15 @@
 """
-Genera excel/CDP-Datos-prueba.xlsx: el almacenamiento de la herramienta, con
-datos INVENTADOS.
+Genera los libros de datos de la herramienta a partir del Excel del modelo
+(Career Development Tool V6.xlsx), que solo se LEE.
 
 Uso:
-    python herramientas/generar_excel.py <ruta a demo.json del MVP>
+    python herramientas/generar_excel.py <ruta al Career Development Tool V6.xlsx>
+
+Sale:
+    excel/CDP-Datos-prueba.xlsx   catálogo y cargos reales + personas INVENTADAS
+                                  y evaluaciones de ejemplo en cada etapa.
+    excel/CDP-Datos-inicial.xlsx  catálogo y cargos reales, sin personas ni
+                                  evaluaciones: el punto de partida de producción.
 
 Convenciones que el script de Excel (servidor/motor.ts) da por hechas, y que
 hay que respetar al cargar los datos reales:
@@ -18,23 +24,26 @@ hay que respetar al cargar los datos reales:
 - Las fechas que usa el motor van en milisegundos (columnas ts_*). Las columnas
   "fecha" son solo para leer en Excel.
 
-Los correos son @example.com, un dominio reservado que nunca entrega correo.
-Para probar el ingreso, cambia el correo de las personas con las que quieras
-entrar por uno real (sirve el tuyo con alias: nombre+lider@empresa.com).
+Los correos de prueba son @example.com, un dominio reservado que nunca entrega
+correo. Para probar el ingreso de verdad, cambia el correo de las personas con
+las que quieras entrar por uno real.
 """
 
 import json
+import random
+import re
 import sys
 import unicodedata
 from pathlib import Path
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 RAIZ = Path(__file__).resolve().parent.parent
-SALIDA = RAIZ / "excel" / "CDP-Datos-prueba.xlsx"
+SALIDA_PRUEBA = RAIZ / "excel" / "CDP-Datos-prueba.xlsx"
+SALIDA_INICIAL = RAIZ / "excel" / "CDP-Datos-inicial.xlsx"
 
 # --------------------------------------------------------------------------
 # Esquema: tabla -> columnas. Es el contrato con servidor/motor.ts.
@@ -51,44 +60,284 @@ ESQUEMA = {
     "Personas": ["id", "nombre", "correo", "cargo_id", "equipo_id", "area", "activo", "oculto"],
     "Administradores": ["persona_id", "activo"],
     "Pares": ["evaluador_id", "evaluado_id", "ronda_id", "activo"],
-    "Evaluaciones": ["ronda_id", "evaluado_id", "evaluador_id", "rol", "skill_id", "puntaje", "ts", "fecha", "anulada"],
-    "Planes": ["id", "persona_id", "titulo", "objetivo", "propuesta", "skill_ids",
-               "autor_id", "ts_creado", "ts_editado", "oculto"],
+    "Nivelacion": ["ronda_id", "persona_id", "skill_id", "nivel", "autor_id", "ts", "fecha"],
+    "Evaluaciones": ["ronda_id", "evaluado_id", "evaluador_id", "rol", "skill_id", "puntaje", "ts", "fecha",
+                     "anulada", "comentario"],
+    "Cierres": ["ronda_id", "persona_id", "aprobado_por", "ts", "fecha", "activo"],
+    "Prioridades": ["id", "ronda_id", "persona_id", "categoria", "skill_id",
+                    "sugerencia70", "propuesta70", "estado70",
+                    "sugerencia20", "propuesta20", "estado20",
+                    "cursos10", "estado10",
+                    "autor_id", "ts_creado", "ts_editado", "oculto"],
     "Codigos": ["correo", "codigo", "ts_creado", "ts_expira", "intentos", "usado"],
     "Sesiones": ["token", "persona_id", "ts_creado", "ts_expira", "activa"],
     "Auditoria": ["ts", "fecha", "actor_id", "actor_nombre", "accion", "entidad", "entidad_id",
                   "entidad_nombre", "campo", "antes", "despues", "equipo_id", "detalle"],
 }
 
-# Columnas de texto: se formatean como texto para que Excel no convierta un id
-# o un código en número o en fecha al escribir encima.
+# Columnas que NO son texto. Las demás se formatean como texto para que Excel
+# no convierta un id o un código en número o en fecha al escribir encima.
 NO_TEXTO = {"activa", "oculto", "activo", "usado", "anulada", "puntaje", "intentos", "codigo",
             "ts", "ts_creado", "ts_expira", "ts_editado", "fecha"}
 
-NIVEL_COL = {"Basic": "nivel_basico", "Intermediate": "nivel_intermedio",
-             "Advanced": "nivel_avanzado", "Expert": "nivel_experto"}
-
+NIVELES = ["Basic", "Intermediate", "Advanced", "Expert"]
 RONDA_ID = "R2026-1"
-TS_BASE = 1767225600000  # 2026-01-01T00:00:00Z: las evaluaciones de prueba llevan esta marca
+TS_BASE = 1767225600000  # 2026-01-01T00:00:00Z: los datos de prueba llevan esta marca
+
+# Reglas del modelo V6 (guia/MODELO-V6.md). Viajan al navegador en `inicio`.
+MODELO = {
+    "pesos_evaluador": {"Employee": 1, "Leader": 1, "Peer": 1},
+    "pesos_categoria": {"Funcion": 0.5, "Soft Skill": 0.25, "Hard Skill": 0.25},
+    "valor_nivel": {"Basic": 40, "Intermediate": 70, "Advanced": 85, "Expert": 100},
+    "bandas_total": [
+        {"nivel": "Basic", "min": 40, "max": 60},
+        {"nivel": "Intermediate", "min": 61, "max": 75},
+        {"nivel": "Advanced", "min": 76, "max": 90},
+        {"nivel": "Expert", "min": 91, "max": 100},
+    ],
+    # ESCALA D6:G15: el concepto de una nota de 1 a 5 (el escalón más alto que no la supera).
+    "bandas_puntaje": [
+        {"puntaje": p, "etiqueta": e} for p, e in (
+            (1.0, "Critical (Severe)"), (1.5, "Critical (Moderate)"), (2.0, "Low (Incomplete)"),
+            (2.5, "Low (Close to Target)"), (3.0, "Satisfactory"), (3.5, "Good / Satisfactory"),
+            (4.0, "Outstanding"), (4.5, "Outstanding +"), (4.8, "Excellent"), (5.0, "Exceptional"))
+    ],
+    "nota_con_comentario": 3,
+    "cortes_matriz": {"medio": 3, "alto": 4},
+}
 
 
-def slug(texto):
-    t = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
-    return t.lower().strip().replace(" ", ".")
+def normalizar(t):
+    t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def slug(t):
+    return re.sub(r"[^a-z0-9]+", "-", normalizar(t)).strip("-")
+
+
+def texto(v):
+    return "" if v is None else re.sub(r"\s+", " ", str(v)).strip()
+
+
+# --------------------------------------------------------------------------
+# Catálogo y cargos, leídos del Excel del modelo
+# --------------------------------------------------------------------------
+
+def leer_modelo(ruta):
+    wb = load_workbook(ruta, data_only=True, read_only=True)
+    habilidades = {}   # id -> fila
+    claves = {}        # (tipo, área normalizada o '', nombre normalizado) -> id
+
+    def agregar(tipo, prefijo, depto, nombre, descripcion, niveles):
+        nombre = texto(nombre)
+        if not nombre:
+            return
+        hid = f"{prefijo}-{slug((depto + ' ' if depto else '') + nombre)}"
+        if hid in habilidades:
+            return
+        habilidades[hid] = [hid, nombre, tipo, depto, texto(descripcion), *[texto(n) for n in niveles], True, False]
+        claves[(tipo, normalizar(depto), normalizar(nombre))] = hid
+
+    ws = wb["Functions"]
+    for f in ws.iter_rows(min_row=7, values_only=True):
+        # B Key, C Department, D Function, E Description, F..I niveles
+        if f[2] and f[3]:
+            agregar("Funcion", "f", texto(f[2]), f[3], f[4], f[5:9])
+    ws = wb["Soft Skills"]
+    for f in ws.iter_rows(min_row=6, values_only=True):
+        # C Soft Skill, D Description, E..H niveles
+        if f[2]:
+            agregar("Soft Skill", "s", "", f[2], f[3], f[4:8])
+    ws = wb["Hard Skills"]
+    for f in ws.iter_rows(min_row=4, values_only=True):
+        # A Key, B Department, C Name, D Description, E..H niveles
+        if f[1] and f[2]:
+            agregar("Hard Skill", "h", texto(f[1]), f[2], f[3], f[4:8])
+
+    cargos, cargo_hab, sin_resolver = [], [], []
+    ws = wb["MasterTable"]
+    for f in ws.iter_rows(min_row=5, values_only=True):
+        nombre, area = texto(f[2]), texto(f[3])
+        if not nombre or nombre == "0":
+            continue
+        cid = slug(nombre)
+        cargos.append([cid, nombre, area, False])
+
+        def pares(desde, hasta):
+            for k in range(desde, hasta, 2):
+                n, nivel = texto(f[k]), texto(f[k + 1])
+                if n and n != "0" and nivel in NIVELES:
+                    yield n, nivel
+
+        vistos = set()
+        # E..AT funciones (columnas 4..45), AW..BL blandas (48..63), BP..CQ técnicas (67..94)
+        for tipo, desde, hasta, con_area in (("Funcion", 4, 46, True), ("Soft Skill", 48, 64, False),
+                                             ("Hard Skill", 67, 95, True)):
+            for n, nivel in pares(desde, hasta):
+                hid = claves.get((tipo, normalizar(area) if con_area else "", normalizar(n)))
+                if not hid:
+                    sin_resolver.append(f"{nombre} · {tipo} · {n}")
+                    continue
+                if hid in vistos:
+                    continue
+                vistos.add(hid)
+                cargo_hab.append([cid, hid, nivel])
+    return list(habilidades.values()), cargos, cargo_hab, sin_resolver
+
+
+# --------------------------------------------------------------------------
+# Personas y evaluaciones de prueba (inventadas)
+# --------------------------------------------------------------------------
+
+# id, nombre, área, cargo (nombre del MasterTable), líder
+PERSONAS = [
+    ("gabriela-montoya", "Gabriela Montoya", "Dirección", None, None),
+    ("fabian-otero", "Fabián Otero", "Personas", None, None),
+    ("rocio-tamayo", "Rocío Tamayo", "Support", "App Support Sr Engr L2", "gabriela-montoya"),
+    ("marcela-duarte", "Marcela Duarte", "Support", "App Support Jr Engr L1", "rocio-tamayo"),
+    ("ivan-restrepo", "Iván Restrepo", "Support", "App Support Adv Engr L1", "rocio-tamayo"),
+    ("paula-salgado", "Paula Salgado", "Support", "App Support Sr Engr L1", "rocio-tamayo"),
+    ("andres-villalba", "Andrés Villalba", "Support", "App Support Jr Engr L2", "rocio-tamayo"),
+    ("lorena-cespedes", "Lorena Céspedes", "Support", "App Support Adv Engr L2", "rocio-tamayo"),
+    ("tomas-bedoya", "Tomás Bedoya", "Support", "App Support Sr Engr L2", "rocio-tamayo"),
+    ("claudia-ferrer", "Claudia Ferrer", "Support", "App Support Jr Engr L1", "paula-salgado"),
+    ("ximena-robledo", "Ximena Robledo", "Support", "App Support Jr Engr L2", "paula-salgado"),
+    ("camilo-estrada", "Camilo Estrada", "Engineering", "QA IC5", "gabriela-montoya"),
+    ("sergio-maldonado", "Sergio Maldonado", "Engineering", "QA IC3", "camilo-estrada"),
+    ("natalia-ospina", "Natalia Ospina", "Engineering", "QA IC2", "camilo-estrada"),
+    ("julian-arboleda", "Julián Arboleda", "Engineering", "QA IC4", "camilo-estrada"),
+    ("daniela-rincon", "Daniela Rincón", "Engineering", "QA IC1", "camilo-estrada"),
+    ("valentina-guerrero", "Valentina Guerrero", "Documentation", "Manager Training & Documentation", "gabriela-montoya"),
+    ("diego-castano", "Diego Castaño", "Documentation", "Senior Technical Writer", "valentina-guerrero"),
+    ("laura-pineda", "Laura Pineda", "Documentation", "Intermediate Technical Writer", "valentina-guerrero"),
+    ("mateo-sanchez", "Mateo Sánchez", "Documentation", "Junior Technical Writer", "valentina-guerrero"),
+]
+ADMINISTRADORES = ["fabian-otero"]
+
+# Pares que eligió cada líder: evaluado -> par
+PARES = {
+    "ivan-restrepo": "paula-salgado",
+    "lorena-cespedes": "tomas-bedoya",
+    "andres-villalba": "marcela-duarte",
+    "sergio-maldonado": "julian-arboleda",
+    "laura-pineda": "diego-castano",
+}
+
+# Cada persona en una etapa distinta, para ver todas las pantallas:
+#   nivelada  el líder ya asignó niveles
+#   roles     quiénes ya enviaron sus notas
+#   aprobada  el líder cerró la evaluación
+ETAPAS = {
+    "ivan-restrepo": {"nivelada": True, "roles": ["Employee"]},
+    "lorena-cespedes": {"nivelada": True, "roles": ["Employee", "Leader", "Peer"]},
+    "andres-villalba": {"nivelada": True, "roles": ["Employee", "Leader", "Peer"], "aprobada": True},
+    "sergio-maldonado": {"nivelada": True, "roles": ["Employee", "Leader"]},
+    "laura-pineda": {"nivelada": True, "roles": ["Employee", "Leader", "Peer"], "aprobada": True},
+}
+
+COMENTARIOS_BAJOS = [
+    "En los últimos dos meses escaló casos que podía resolver con la guía del equipo.",
+    "Le cuesta priorizar cuando llegan varios pedidos a la vez; se nota en los tiempos de respuesta.",
+    "Conoce la herramienta, pero todavía no la usa en los casos de mayor complejidad.",
+]
 
 
 def correo_de(nombre):
-    return f"{slug(nombre)}@example.com"
+    return f"{normalizar(nombre).replace(' ', '.')}@example.com"
 
 
-def construir(demo):
-    filas = {t: [] for t in ESQUEMA}
+def fecha_legible(ms):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    filas["Config"] = [
-        ["ronda_id", RONDA_ID, "Ronda activa. Las evaluaciones y los pares se guardan con este id."],
-        ["ronda_nombre", "Piloto 2026", "Nombre que ve la gente."],
-        ["ronda_inicio", "2026-11-03", ""],
-        ["ronda_cierre", "2026-12-12", ""],
+
+def datos_de_prueba(cargos, cargo_hab, habilidades):
+    rnd = random.Random(20261126)
+    filas = {t: [] for t in ("Equipos", "Personas", "Administradores", "Pares", "Nivelacion",
+                             "Evaluaciones", "Cierres", "Prioridades")}
+    id_cargo = {c[1]: c[0] for c in cargos}
+    tipo_de = {h[0]: h[2] for h in habilidades}
+    por_id = {p[0]: p for p in PERSONAS}
+
+    equipos = {}
+    for pid, nombre, area, cargo, lider in PERSONAS:
+        if lider and lider not in equipos:
+            l = por_id[lider]
+            equipos[lider] = [f"eq-{lider}", "Dirección de Operaciones" if lider == "gabriela-montoya"
+                              else f"{l[2]} · equipo de {l[1]}", "Dirección" if lider == "gabriela-montoya" else l[2],
+                              lider, "", False]
+    filas["Equipos"] = list(equipos.values())
+
+    for pid, nombre, area, cargo, lider in PERSONAS:
+        if cargo and cargo not in id_cargo:
+            raise SystemExit(f"El cargo «{cargo}» no está en el MasterTable.")
+        filas["Personas"].append([pid, nombre, correo_de(nombre), id_cargo.get(cargo, ""),
+                                  f"eq-{lider}" if lider else "", area, True, False])
+    filas["Administradores"] = [[a, True] for a in ADMINISTRADORES]
+    for evaluado, par in PARES.items():
+        filas["Pares"].append([par, evaluado, RONDA_ID, True])
+
+    ts = TS_BASE
+    for pid, etapa in ETAPAS.items():
+        _, nombre, _, cargo, lider = por_id[pid]
+        skills = [(s, nivel) for c, s, nivel in cargo_hab if c == id_cargo[cargo]]
+        asignado = {}
+        if etapa.get("nivelada"):
+            for s, esperado in skills:
+                i = NIVELES.index(esperado) + rnd.choice([-1, 0, 0, 0, 1])
+                asignado[s] = NIVELES[max(0, min(3, i))]
+                ts += 1000
+                filas["Nivelacion"].append([RONDA_ID, pid, s, asignado[s], lider, ts, fecha_legible(ts)])
+        autores = {"Employee": pid, "Leader": lider, "Peer": PARES.get(pid)}
+        for rol in etapa.get("roles", []):
+            sesgo = {"Employee": 0.3, "Leader": 0.0, "Peer": -0.2}[rol]
+            for s, _ in skills:
+                base = 3.6 + (NIVELES.index(asignado.get(s, "Intermediate")) - 1) * 0.3
+                nota = round(max(1.0, min(5.0, base + sesgo + rnd.uniform(-1.1, 0.9))), 1)
+                comentario = rnd.choice(COMENTARIOS_BAJOS) if nota < 3 else ""
+                ts += 1000
+                filas["Evaluaciones"].append([RONDA_ID, pid, autores[rol], rol, s, nota, ts, fecha_legible(ts),
+                                              False, comentario])
+        if etapa.get("aprobada"):
+            ts += 60000
+            filas["Cierres"].append([RONDA_ID, pid, lider, ts, fecha_legible(ts), True])
+
+    # Un plan de ejemplo, ya aprobado, con una prioridad por categoría.
+    andres = [(s, n) for c, s, n in cargo_hab if c == id_cargo["App Support Jr Engr L2"]]
+    por_tipo = {}
+    for s, _ in andres:
+        por_tipo.setdefault(tipo_de[s], s)
+    ejemplos = {
+        "Funcion": ("Liderar durante un mes la guardia de casos de nivel 2, con revisión semanal de los casos cerrados.",
+                    "Sesiones quincenales con Tomás para revisar los casos que escaló y por qué.",
+                    "En curso"),
+        "Soft Skill": ("Preparar y dar la actualización semanal del equipo a Producto durante el trimestre.",
+                       "Feedback de Rocío después de cada actualización: qué se entendió y qué no.",
+                       "Sin empezar"),
+        "Hard Skill": ("Automatizar el informe semanal de casos con un script y documentarlo en la base de conocimiento.",
+                       "Revisión del script con alguien de Ingeniería antes de usarlo en el equipo.",
+                       "Completado"),
+    }
+    for i, (cat, s) in enumerate(por_tipo.items()):
+        p70, p20, estado = ejemplos[cat]
+        ts += 60000
+        filas["Prioridades"].append([
+            f"pri-ejemplo-{i + 1}", RONDA_ID, "andres-villalba", cat, s,
+            "", p70, estado, "", p20, "Sin empezar",
+            json.dumps([{"titulo": "Buscar en LinkedIn Learning", "url": "https://www.linkedin.com/learning/search?keywords="
+                         + re.sub(r"\s+", "%20", texto(next(h[1] for h in habilidades if h[0] == s)))}], ensure_ascii=False),
+            "Sin empezar", "rocio-tamayo", ts, ts, False,
+        ])
+    return filas
+
+
+def config():
+    return [
+        ["ronda_id", RONDA_ID, "Ronda activa. Las evaluaciones, la nivelación y los pares se guardan con este id."],
+        ["ronda_nombre", "Evaluación 2026", "Nombre que ve la gente."],
+        ["ronda_inicio", "2026-12-01", ""],
+        ["ronda_cierre", "2027-01-31", ""],
         ["ronda_abierta", True, "FALSO cierra la ronda: nadie puede enviar ni cambiar evaluaciones."],
         ["sesion_horas", 8, "Cuánto dura una sesión antes de pedir otro código."],
         ["codigo_minutos", 10, "Cuánto vale un código de ingreso."],
@@ -96,116 +345,12 @@ def construir(demo):
         ["codigo_espera_segundos", 60, "Tiempo mínimo entre dos códigos al mismo correo."],
         ["codigo_max_hora", 5, "Códigos por correo y por hora."],
         ["nombre_herramienta", "Desarrollo de Carrera", "Asunto y firma del correo."],
+        ["ia_url", "", "Webhook de n8n para las sugerencias del plan (https://…). Vacío: sugerencias por reglas."],
+        ["ia_max_hora", 40, "Sugerencias de IA por líder y por hora."],
     ]
 
-    for clave, valor in demo["modelo"].items():
-        filas["Modelo"].append([clave, json.dumps(valor, ensure_ascii=False)])
 
-    for s in demo["catalogo"]:
-        niveles = s.get("niveles") or {}
-        filas["Habilidades"].append([
-            s["id"], s["nombre"], s["tipo"], s.get("departamento") or "", s.get("descripcion") or "",
-            niveles.get("Basic", ""), niveles.get("Intermediate", ""),
-            niveles.get("Advanced", ""), niveles.get("Expert", ""),
-            bool(s.get("activa", True)), False,
-        ])
-
-    for c in demo["cargos"]:
-        filas["Cargos"].append([c["id"], c["nombre"], c["area"], False])
-        for h in c["habilidades"]:
-            filas["CargoHabilidades"].append([c["id"], h["skill_id"], h["nivel_esperado"]])
-
-    personas = list(demo["personas"])
-    por_nombre = {p["nombre"]: p for p in personas}
-
-    # Dos personas que el MVP no tenía y la producción sí necesita: quien dirige
-    # a los líderes de área (sin ella, la evaluación de líder de los líderes de
-    # área no tenía autor) y la administradora de la herramienta.
-    directora = {"id": "gabriela-montoya", "nombre": "Gabriela Montoya", "area": "Dirección",
-                 "cargo_id": None, "lider_id": None}
-    personas.append(directora)
-    por_nombre[directora["nombre"]] = directora
-    por_nombre["Dirección de área"] = directora
-
-    equipos = {}
-
-    def equipo_de(lider_id):
-        if lider_id is None:
-            return None
-        if lider_id not in equipos:
-            lider = next(p for p in personas if p["id"] == lider_id)
-            area = lider.get("area") or ""
-            equipos[lider_id] = {"id": f"eq-{lider_id}", "nombre": f"{area} · equipo de {lider['nombre']}",
-                                 "area": area, "lider_id": lider_id}
-        return equipos[lider_id]["id"]
-
-    for p in personas:
-        if p["id"] in ("gabriela-montoya", "fabian-otero"):
-            continue
-        lider = p.get("lider_id") or ("gabriela-montoya" if p.get("cargo_id") else None)
-        eq = equipo_de(lider)
-        if p["id"] == "gabriela-montoya" or lider == "gabriela-montoya":
-            equipos["gabriela-montoya"]["nombre"] = "Dirección de Operaciones"
-            equipos["gabriela-montoya"]["area"] = "Dirección"
-        p["_equipo"] = eq
-
-    for e in equipos.values():
-        filas["Equipos"].append([e["id"], e["nombre"], e["area"], e["lider_id"], "", False])
-
-    for p in personas:
-        filas["Personas"].append([
-            p["id"], p["nombre"], correo_de(p["nombre"]), p.get("cargo_id") or "",
-            p.get("_equipo") or "", p.get("area") or "", True, False,
-        ])
-        if "rrhh" in (p.get("roles") or []):
-            filas["Administradores"].append([p["id"], True])
-
-    for p in demo["personas"]:
-        for par in p.get("evalua_como_par") or []:
-            filas["Pares"].append([p["id"], par, RONDA_ID, True])
-
-    sin_autor = set()
-    for i, e in enumerate(demo["evaluaciones"]):
-        autor = por_nombre.get(e["evaluador"])
-        if not autor:
-            sin_autor.add(e["evaluador"])
-            continue
-        filas["Evaluaciones"].append([
-            RONDA_ID, e["persona_id"], autor["id"], e["rol"], e["skill_id"], e["puntaje"],
-            TS_BASE + i * 1000, None, False,
-        ])
-    if sin_autor:
-        raise SystemExit(f"Evaluaciones con autor desconocido: {sorted(sin_autor)}")
-
-    # Dos planes de ejemplo, escritos por su líder sobre las brechas reales que
-    # tienen en estos datos. Sirven para probar que la pantalla de planes los
-    # muestra a la persona, a su líder y a la administración, y a nadie más.
-    planes = [
-        ("plan-ejemplo-lorena", "lorena-cespedes",
-         "Llevar la gestión de casos e incidentes a nivel avanzado",
-         "Que en dos trimestres resuelva sin escalar los casos de complejidad media y "
-         "lidere la comunicación de un incidente mayor de principio a fin.",
-         "1. Acompañar a Camilo en la guardia de incidentes mayores durante un mes.\n"
-         "2. Liderar la comunicación de un incidente con supervisión.\n"
-         "3. Revisión mensual de 5 casos cerrados con su líder.",
-         "f159,f149"),
-        ("plan-ejemplo-ivan", "ivan-restrepo",
-         "Consolidar el nivel intermedio en casos y colaboración",
-         "Que cierre los casos de primer nivel sin reabrirlos y documente cada solución "
-         "para el resto del equipo.",
-         "1. Curso interno de gestión de casos.\n"
-         "2. Documentar en la base de conocimiento cada caso que cierre durante un mes.\n"
-         "3. Participar en la revisión semanal de casos del equipo.",
-         "f159,f153"),
-    ]
-    for i, (pid, persona_id, titulo, objetivo, propuesta, skills) in enumerate(planes):
-        filas["Planes"].append([pid, persona_id, titulo, objetivo, propuesta, skills,
-                                "rocio-tamayo", TS_BASE + i * 60000, TS_BASE + i * 60000, False])
-
-    return filas
-
-
-def escribir(filas):
+def escribir(filas, salida):
     wb = Workbook()
     wb.remove(wb.active)
     cabecera = Font(bold=True, color="FAFAFA")
@@ -214,15 +359,14 @@ def escribir(filas):
     for tabla, columnas in ESQUEMA.items():
         ws = wb.create_sheet(tabla)
         ws.append(columnas)
-        datos = filas[tabla]
+        datos = filas.get(tabla, [])
         for f in datos:
             ws.append(f)
         # Una tabla de Excel necesita al menos una fila de datos. Las tablas que
-        # nacen vacías (sesiones, códigos, auditoría) llevan una fila en blanco;
-        # el motor ignora las filas sin identificador.
+        # nacen vacías llevan una fila en blanco; el motor ignora las filas sin
+        # identificador.
         ultima = max(2, len(datos) + 1)
-        ref = f"A1:{get_column_letter(len(columnas))}{ultima}"
-        t = Table(displayName=tabla, ref=ref)
+        t = Table(displayName=tabla, ref=f"A1:{get_column_letter(len(columnas))}{ultima}")
         t.tableStyleInfo = TableStyleInfo(name="TableStyleLight9", showRowStripes=True)
         ws.add_table(t)
 
@@ -237,19 +381,34 @@ def escribir(filas):
                     ws[f"{letra}{fila}"].number_format = "@"
         ws.freeze_panes = "A2"
 
-    SALIDA.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(SALIDA)
+    salida.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(salida)
 
 
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    demo = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    filas = construir(demo)
-    escribir(filas)
-    print(f"{SALIDA.relative_to(RAIZ)}")
-    for t, f in filas.items():
-        print(f"  {t:<17} {len(f):>5} filas")
+    habilidades, cargos, cargo_hab, sin_resolver = leer_modelo(sys.argv[1])
+    base = {
+        "Config": config(),
+        "Modelo": [[k, json.dumps(v, ensure_ascii=False)] for k, v in MODELO.items()],
+        "Habilidades": habilidades,
+        "Cargos": cargos,
+        "CargoHabilidades": cargo_hab,
+    }
+    escribir(base, SALIDA_INICIAL)
+    prueba = {**base, **datos_de_prueba(cargos, cargo_hab, habilidades)}
+    escribir(prueba, SALIDA_PRUEBA)
+
+    for salida, filas in ((SALIDA_INICIAL, base), (SALIDA_PRUEBA, prueba)):
+        print(salida.relative_to(RAIZ))
+        for t in ESQUEMA:
+            if filas.get(t):
+                print(f"  {t:<17} {len(filas[t]):>5} filas")
+    if sin_resolver:
+        print(f"\n{len(sin_resolver)} habilidades del MasterTable no están en el catálogo (no se cargaron):")
+        for s in sin_resolver:
+            print(f"  - {s}")
 
 
 if __name__ == "__main__":

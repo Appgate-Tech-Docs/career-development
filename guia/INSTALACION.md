@@ -141,15 +141,32 @@ Qué conviene comprobar:
 
 ## 7. Pasar a los datos reales
 
-1. Haz una copia del libro de prueba y vacía las filas de todas las hojas. Deja los encabezados y la tabla. Las hojas `Config` y `Modelo` se conservan.
-2. Carga las hojas `Habilidades`, `Cargos`, `CargoHabilidades`, `Equipos`, `Personas` y `Administradores`.
+1. Toma `excel/CDP-Datos-inicial.xlsx`: ya trae el catálogo y los 30 cargos del Career Development Tool V6, sin personas ni evaluaciones. Si HR cambia el catálogo en el V6, se regenera con:
+
+   ```bash
+   python herramientas/generar_excel.py "ruta/al/Career Development Tool V6.xlsx"
+   ```
+
+   El generador lista las habilidades que un cargo pide y el catálogo no tiene (hoy, seis del cargo HR Business Partner): esas no se cargan hasta que HR las defina.
+2. Carga las hojas `Equipos`, `Personas` y `Administradores`, o créalas desde Administración.
    - Los `id` deben ser estables: no cambian cuando alguien cambia de nombre.
    - Los correos deben ser los corporativos.
 3. En `Config`, define `ronda_id`, `ronda_nombre`, las fechas y `ronda_abierta`.
-4. Asigna los pares, ya sea en la hoja `Pares` o desde Administración → Pares y evaluaciones.
-5. Apunta la acción **Ejecutar script** al libro nuevo.
+4. Apunta la acción **Ejecutar script** al libro nuevo y vuelve a pegar `servidor/motor.ts` en el Office Script.
+5. Para traer evaluaciones ya hechas en Excel, usa Administración › Importar Excel. Los archivos se leen en el navegador de quien administra y no se guardan.
 
-`herramientas/generar_excel.py` documenta, al principio del archivo, cada convención que el script espera.
+Las reglas del modelo están en `guia/MODELO-V6.md`. `herramientas/generar_excel.py` documenta, al principio del archivo, cada convención que el script espera.
+
+## 8. Sugerencias con IA (n8n + Bedrock)
+
+El plan 70/20/10 pide sugerencias a un workflow de n8n que usa un modelo de Bedrock. El navegador manda su token a n8n; n8n se lo pasa al flujo con la acción `contextoIA`, y el script solo devuelve el contexto si quien pide es el líder de la persona. El contexto no lleva nombres ni correos.
+
+1. En n8n: **Workflows › Import from File** con `n8n/cdp-sugerencias.json`. Si cambia la URL del flujo, se regenera con `python herramientas/generar_n8n.py` (la lee de `docs/config.js`).
+2. Abre el nodo **Modelo Bedrock** y confirma la credencial de AWS (viene apuntando a «Bedrock Documentation»).
+3. Activa el workflow y copia la **Production URL** del nodo Webhook.
+4. En el Excel de datos, hoja `Config`, pon esa URL en `ia_url`. Solo la reciben quienes arman planes; no queda en el código publicado. `ia_max_hora` limita cuántas sugerencias pide cada líder por hora.
+
+Si `ia_url` está vacío, el plan sigue funcionando con sugerencias armadas por reglas.
 
 ## Límites a conocer
 

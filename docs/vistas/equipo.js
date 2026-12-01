@@ -11,14 +11,14 @@
    ========================================================================= */
 
 import {
-  esc, gapHtml, avisosHtml, emptyState, sincronizarScrollables, estadoTareaHtml,
+  esc, gapHtml, avisosHtml, emptyState, sincronizarScrollables,
+  fmtNum, deHtml, interinoHtml, pasoTareaHtml, pasoPendiente,
 } from '../lib/ui.js';
 import {
   equipoExtendido, perfil, cargo, avisosEquipo,
   distribucionPorNivel, brechasPorHabilidad, matrizDeGrupo,
-  estadoEvaluacion, esInterino, ronda,
+  esInterino, ronda, pasoDelLider,
 } from '../lib/almacen.js';
-import { preguntasDe } from './evaluar.js';
 import {
   graficaDistribucion, graficaBrechas, graficaMatriz, conectarGraficas,
 } from '../lib/graficas.js';
@@ -85,18 +85,18 @@ function bloqueResumen(perfiles) {
   const enNivel = conRef.filter((x) => x.pf.cumplimiento.cumple === x.pf.cumplimiento.total).length;
   const conBrecha = perfiles.filter((x) => x.pf.prioridades.length).length;
   const mias = perfiles.filter((x) => x.persona.cargo_id);
-  const enviadas = mias.filter((x) => estadoEvaluacion(x.persona.id, 'Leader').estado === 'enviada').length;
+  const enviadas = mias.filter((x) => pasoDelLider(x.persona.id).pr?.aprobada).length;
 
   return `
     <section class="section" aria-labelledby="t-res">
       <div class="section__head"><h2 class="section__title" id="t-res">El equipo en conjunto</h2></div>
       <div class="kpi-grid">
         <div class="kpi${enviadas < mias.length ? ' kpi--alerta' : ''}">
-          <span class="kpi__value">${enviadas}/${mias.length}</span>
-          <span class="kpi__label">Evaluaciones tuyas enviadas</span>
+          <span class="kpi__value">${enviadas} de ${mias.length}</span>
+          <span class="kpi__label">Evaluaciones aprobadas</span>
         </div>
         <div class="kpi">
-          <span class="kpi__value">${enNivel}/${conRef.length}</span>
+          <span class="kpi__value">${enNivel} de ${conRef.length}</span>
           <span class="kpi__label">Cumplen todo su nivel esperado</span>
         </div>
         <!-- El acento va en la cifra que pide acción, no en el tamaño del equipo. -->
@@ -155,8 +155,14 @@ function bloqueDistribucionYBrechas(perfiles) {
 function bloquePersonas(perfiles) {
   // Primero quien más lejos está de su nivel esperado. Ordenar por puntaje
   // pondría arriba a un junior que cumple todo, que es justo quien no necesita
-  // atención.
-  const ordenado = [...perfiles].sort((a, b) => faltante(b.pf) - faltante(a.pf));
+  // atención. Antes que eso, quien tiene un paso de la evaluación esperando al
+  // líder: es lo único de la tabla que se resuelve hoy.
+  const abierta = Boolean(ronda()?.abierta);
+  const conPaso = perfiles.map((x) => ({ ...x, paso: pasoDelLider(x.persona.id).paso }));
+  const ordenado = conPaso.sort((a, b) => (
+    Number(pasoPendiente(b.paso, abierta)) - Number(pasoPendiente(a.paso, abierta))
+    || faltante(b.pf) - faltante(a.pf)));
+  const primera = ordenado.find((x) => pasoPendiente(x.paso, abierta));
 
   return `
     <section class="section" aria-labelledby="t-per">
@@ -169,60 +175,57 @@ function bloquePersonas(perfiles) {
       <div class="table-wrap table-wrap--sticky">
         <table class="table">
           <caption class="sr-only">
-            Cada persona del equipo con su cargo, puntaje total, cuántas habilidades
-            alcanzan el nivel esperado y cuántas brechas tiene.
+            Cada persona del equipo con su cargo, el paso de su evaluación, puntaje
+            total, cuántas habilidades alcanzan el nivel esperado, cuántas brechas
+            tiene y si está cerca de un corte de nivel.
           </caption>
           <thead>
             <tr>
               <th scope="col">Persona</th>
+              <th scope="col">Evaluación</th>
               <th scope="col">Nivel</th>
               <th scope="col">En su nivel</th>
               <th scope="col">Brechas</th>
-              <th scope="col">Qué falta</th>
-              <th scope="col">Tu evaluación</th>
+              <th scope="col">Cerca de un corte</th>
             </tr>
           </thead>
           <tbody>
-            ${ordenado.map((x) => fila(x)).join('')}
+            ${ordenado.map((x) => fila(x, { abierta, primaria: x === primera })).join('')}
           </tbody>
         </table>
       </div>
     </section>`;
 }
 
-const faltante = (pf) => (pf.evaluadas === 0 ? Infinity
+const faltante = (pf) => (pf.niveladas === 0 ? Infinity
   : pf.cumplimiento ? pf.cumplimiento.total - pf.cumplimiento.cumple : -1);
 
-const ROL_LEGIBLE = { Employee: 'autoevaluación', Leader: 'tu evaluación', Peer: 'pares' };
-
-function fila({ persona: p, pf }) {
+function fila({ persona: p, pf, paso }, { abierta, primaria }) {
   const c = pf.cumplimiento;
   const todo = c && c.cumple === c.total;
-  const sinDatos = pf.evaluadas === 0;
+  const sinDatos = pf.niveladas === 0;
   const criticas = pf.prioridades.filter((h) => h.severidad === 'brecha-critica').length;
-  const est = estadoEvaluacion(p.id, 'Leader');
-  const abierta = Boolean(ronda()?.abierta);
-  // «Qué falta» en palabras: quién no ha evaluado y si el nivel está en el borde.
-  const faltan = pf.evaluadores_faltantes.map((r) => ROL_LEGIBLE[r] ?? r);
-  const falta = [
-    faltan.length ? `Falta: ${faltan.join(', ')}` : '',
-    pf.cerca_de_umbral && pf.banda_vecina ? bordeDe(pf) : '',
-  ].filter(Boolean);
+  const falta = [pf.cerca_de_umbral && pf.banda_vecina ? bordeDe(pf) : ''].filter(Boolean);
 
   return `
     <tr class="table__row${criticas ? ' table__row--atencion' : ''}">
       <th scope="row" class="table__rowhead">
         <a href="#/persona/${esc(p.id)}">${esc(p.nombre)}</a>
         <span class="text-sm text-muted linea-aparte">${esc(cargo(p.cargo_id)?.nombre ?? '—')}</span>
-        ${esInterino(p) ? '<span class="badge badge--neutral">Interino</span>' : ''}
+        ${esInterino(p) ? interinoHtml() : ''}
       </th>
+      <td>
+        <span class="tabla-tarea">
+          ${pasoTareaHtml({ paso, id: p.id, nombre: p.nombre, abierta, primaria })}
+        </span>
+      </td>
       <td>
         ${sinDatos ? '<span class="text-muted">—</span>' : `
           <b>${esc(pf.nivel_es ?? '—')}</b>
-          <span class="text-sm text-muted linea-aparte numeric">${pf.perfil_total === null ? '' : `${pf.perfil_total.toFixed(1)} de 100`}</span>`}
+          <span class="text-sm text-muted linea-aparte">${pf.perfil_total === null ? '' : `<span class="numeric">${fmtNum(pf.perfil_total)}</span> de 100`}</span>`}
       </td>
       <td>
-        ${c ? `<span class="numeric ${todo ? 'texto-exito' : ''}">${c.cumple}/${c.total}</span>`
+        ${c ? `<span class="${todo ? 'texto-exito' : ''}">${deHtml(c.cumple, c.total)}</span>`
           : '<span class="text-muted">—</span>'}
       </td>
       <td>
@@ -233,14 +236,8 @@ function fila({ persona: p, pf }) {
                   criticas} ${criticas === 1 ? 'crítica' : 'críticas'}</span>` : ''}`
             : pf.sin_evaluar ? `<span class="text-sm">Ninguna aún · faltan ${pf.sin_evaluar}</span>` : gapHtml('cumple', {})}
       </td>
-      <td class="text-sm">${falta.length ? falta.map(esc).join('<br>') : '<span class="text-muted">Nada</span>'}</td>
-      <td>
-        <span class="tabla-tarea">
-          ${estadoTareaHtml(est, preguntasDe(p.id).length)}
-          ${abierta ? `<a class="btn ${est.estado === 'enviada' ? 'btn--ghost' : 'btn--secondary'} btn--sm" href="#/evaluar/${esc(p.id)}">${
-            est.estado === 'enviada' ? 'Revisar' : est.estado === 'borrador' ? 'Continuar' : 'Evaluar'}<span class="sr-only"> a ${esc(p.nombre)}</span></a>` : ''}
-        </span>
-      </td>
+      <td class="text-sm">${falta.length ? falta.map(esc).join('<br>')
+        : '<span class="text-muted" aria-hidden="true">—</span><span class="sr-only">No</span>'}</td>
     </tr>`;
 }
 
@@ -253,6 +250,6 @@ function bordeDe(pf) {
   if (m < 0.05) return `Justo en el borde con ${pf.banda_vecina}`;
   const baja = ORDEN_NIVEL.indexOf(pf.banda_vecina) < ORDEN_NIVEL.indexOf(pf.nivel_es);
   return baja
-    ? `${m.toFixed(1)} pts sobre el corte de ${pf.banda_vecina}`
-    : `A ${m.toFixed(1)} pts de subir a ${pf.banda_vecina}`;
+    ? `${fmtNum(m)} ${fmtNum(m) === '1,0' ? 'punto' : 'puntos'} sobre el corte de ${pf.banda_vecina}`
+    : `A ${fmtNum(m)} ${fmtNum(m) === '1,0' ? 'punto' : 'puntos'} de subir a ${pf.banda_vecina}`;
 }

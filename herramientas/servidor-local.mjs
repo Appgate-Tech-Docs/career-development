@@ -65,6 +65,27 @@ const servidor = createServer(async (req, res) => {
       res.end(JSON.stringify(r));
       return;
     }
+    // Imita al workflow de n8n (n8n/cdp-sugerencias.json) sin llamar a
+    // Bedrock: valida la sesión con contextoIA, igual que n8n, y responde una
+    // sugerencia fija armada con el contexto.
+    if (url.pathname === '/dev/ia' && req.method === 'POST') {
+      let cuerpo = '';
+      for await (const parte of req) cuerpo += parte;
+      let b = {};
+      try { b = JSON.parse(cuerpo); } catch { /* petición inválida */ }
+      const c = await api(JSON.stringify({ accion: 'contextoIA', token: b.token, datos: { personaId: b.personaId, skillId: b.skillId } }));
+      await new Promise((r) => setTimeout(r, 1200));
+      const h = c.contexto?.habilidad?.nombre ?? '';
+      const r = c.ok ? {
+        ok: true,
+        sugerencia70: `(Simulada) Asumir durante el trimestre un entregable real de «${h}», con una meta medible y revisión mensual con su líder.`,
+        sugerencia20: `(Simulada) Sesiones quincenales con alguien que ya esté en nivel ${c.contexto.nivel_requerido || 'avanzado'} en «${h}».`,
+        cursos: [{ titulo: `Fundamentos de ${h}`, busqueda: h }, { titulo: 'Comunicación efectiva en equipos técnicos', busqueda: 'effective communication' }],
+      } : { ok: false, error: c.error };
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+      res.end(JSON.stringify(r));
+      return;
+    }
     if (url.pathname === '/dev/buzon') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(buzon));

@@ -68,7 +68,8 @@ import { vistaAyuda, vistaAyudaAdmin } from './vistas/ayuda.js';
 import { vistaEntrar } from './vistas/entrar.js';
 import { vistaInicio } from './vistas/inicio.js';
 import { vistaMiDesarrollo, vistaPersona } from './vistas/perfil.js';
-import { vistaEvaluar } from './vistas/evaluar.js';
+import { vistaEvaluar, vistaNivelar } from './vistas/evaluar.js';
+import { vistaImportar } from './vistas/importar.js';
 import { vistaEquipo } from './vistas/equipo.js';
 import { vistaPlan } from './vistas/plan.js';
 import { vistaCatalogo } from './vistas/catalogo.js';
@@ -88,6 +89,7 @@ ruta('#/mi-desarrollo', vistaMiDesarrollo, { requiere: 'cargo' });
 ruta('#/autoevaluacion', ({ sesion: s }) => vistaEvaluar({ sesion: s, params: { id: s.persona.id } }),
      { requiere: 'cargo' });
 ruta('#/evaluar/:id', vistaEvaluar);
+ruta('#/nivelar/:id', vistaNivelar, { rol: 'lider' });
 ruta('#/equipo', vistaEquipo, { rol: 'lider' });
 ruta('#/persona/:id', vistaPersona);
 ruta('#/plan/:id', vistaPlan);
@@ -99,6 +101,7 @@ ruta('#/admin/cargos', vistaAdminCargos, { rol: 'admin' });
 ruta('#/admin/pares', vistaAdminPares, { rol: 'admin' });
 ruta('#/admin/auditoria', vistaAdminAuditoria, { rol: 'admin' });
 ruta('#/admin/ronda', vistaAdminRonda, { rol: 'admin' });
+ruta('#/admin/importar', vistaImportar, { rol: 'admin' });
 // El manual se abre con o sin sesión: quien todavía no entra también puede tener dudas.
 ruta('#/ayuda', vistaAyuda, { abierta: true });
 ruta('#/ayuda/:seccion', vistaAyuda, { abierta: true });

@@ -29,24 +29,13 @@
 
 import {
   sembrarModelo, puntajePonderado, perfilDeNiveles, totalGeneral,
-  brechaHabilidad, ordenarPorPrioridad, valorNivel, conceptoDePuntaje,
+  brechaHabilidad, ordenarPorPrioridad, valorNivel, nivelDeValor,
 } from './modelo.js';
 import { llamar, guardarToken, olvidarToken, tokenGuardado } from './api.js';
 
 /* -------------------------------------------------------------------------
    Constantes del instrumento que no viajan en el modelo
    ------------------------------------------------------------------------- */
-
-/**
- * Nivel observado a partir del puntaje 1-5: intervalos abiertos por abajo y
- * cerrados por arriba, así que 2.5 es Básico y 2.51 ya es Intermedio.
- */
-const BANDA_PUNTAJE = [
-  { nivel: 'Basic', max: 2.5 },
-  { nivel: 'Intermediate', max: 3.5 },
-  { nivel: 'Advanced', max: 4.5 },
-  { nivel: 'Expert', max: 5.0 },
-];
 
 export const NIVEL_ES = {
   Basic: 'Básico', Intermediate: 'Intermedio', Advanced: 'Avanzado', Expert: 'Experto',
@@ -65,17 +54,11 @@ export const ROLES = {
   admin: { label: 'Administración', descripcion: 'Ve la organización y administra personas, equipos y catálogo.' },
 };
 
-/** Puntaje 1-5 que corresponde a cada nivel, para el formulario. */
-export const NIVEL_A_PUNTAJE = { Basic: 2, Intermediate: 3, Advanced: 4, Expert: 5 };
-
 /** A menos de estos puntos del borde de banda, el nivel se considera inestable. */
 const MARGEN_ALERTA = 3;
 
-export function nivelDePuntaje(puntaje) {
-  if (puntaje === null || puntaje === undefined || Number.isNaN(puntaje)) return null;
-  for (const b of BANDA_PUNTAJE) if (puntaje <= b.max) return b.nivel;
-  return 'Expert';
-}
+/** Bajo esta nota el comentario es obligatorio (guia/MODELO-V6.md). */
+export const NOTA_CON_COMENTARIO = 3;
 
 /* -------------------------------------------------------------------------
    Carga
@@ -103,12 +86,8 @@ function adoptar(r) {
   // Las evaluaciones viajan como filas compactas (es lo más pesado de la
   // respuesta). `evaluador` es 'yo' para lo que evaluó quien está en sesión y
   // vacío para el resto, salvo para quien administra, que recibe el id.
-  const col = r.evaluaciones.columnas;
-  const evaluaciones = r.evaluaciones.filas.map((f) => {
-    const e = Object.fromEntries(col.map((c, i) => [c, f[i]]));
-    if (e.evaluador === yo) e.evaluador = 'yo';
-    return e;
-  });
+  const filas = (t) => (t?.filas ?? []).map((f) => Object.fromEntries(t.columnas.map((c, i) => [c, f[i]])));
+  const evaluaciones = filas(r.evaluaciones).map((e) => (e.evaluador === yo ? { ...e, evaluador: 'yo' } : e));
 
   datos = {
     usuarioId: yo,
@@ -118,7 +97,11 @@ function adoptar(r) {
     cargos: r.cargos,
     personas,
     equipos: r.equipos ?? [],
-    planes: r.planes ?? [],
+    prioridades: r.prioridades ?? [],
+    candidatos_par: r.candidatos_par ?? [],
+    ia_url: r.ia_url ?? null,
+    progreso: r.progreso ?? {},
+    nivelacion: new Map(),
     areas_con_cargos: r.areas_con_cargos ?? [],
     administracion: r.administracion ?? null,
     evalPorPersona: new Map(),
@@ -126,6 +109,10 @@ function adoptar(r) {
   for (const e of evaluaciones) {
     if (!datos.evalPorPersona.has(e.persona_id)) datos.evalPorPersona.set(e.persona_id, []);
     datos.evalPorPersona.get(e.persona_id).push(e);
+  }
+  for (const n of filas(r.nivelacion)) {
+    if (!datos.nivelacion.has(n.persona_id)) datos.nivelacion.set(n.persona_id, {});
+    datos.nivelacion.get(n.persona_id)[n.skill_id] = n.nivel;
   }
   sembrarModelo(datos.modelo);
   reindexar();
@@ -174,6 +161,47 @@ export const administracion = () => datos?.administracion ?? null;
 export const usuarioId = () => datos?.usuarioId ?? null;
 /** Evaluaciones de la ronda sobre una persona (lo que el servidor dejó ver). */
 export const evaluacionesDe = (id) => datos?.evalPorPersona.get(id) ?? [];
+/** Niveles que asignó el líder: `{ skillId: nivel }`. */
+export const nivelacionDe = (id) => datos?.nivelacion.get(id) ?? {};
+/**
+ * Avance de la evaluación de una persona, según el servidor: cuántas
+ * habilidades envió cada rol, si está completa y si el líder la aprobó.
+ * Solo llega para uno mismo, para los reportes y para la administración.
+ */
+export const progresoDe = (id) => datos?.progreso?.[id] ?? null;
+/** Personas que quien lidera puede elegir como par: id, nombre y área. */
+export const candidatosPar = () => datos?.candidatos_par ?? [];
+
+/** Dirección de n8n para las sugerencias con IA, o null si no está configurada (hoja Config, ia_url). */
+export const iaUrl = () => datos?.ia_url ?? null;
+
+/**
+ * Pide a la IA (n8n + Bedrock) las sugerencias de una habilidad del plan.
+ * n8n no confía en el navegador: reenvía el token al flujo, y el script
+ * decide si quien pide es el líder de la persona. Devuelve
+ * { sugerencia70, sugerencia20, cursos: [{ titulo, busqueda }] }.
+ */
+export async function pedirSugerencia(personaId, skillId) {
+  const url = iaUrl();
+  if (!url) throw Object.assign(new Error('La IA no está configurada.'), { codigo: 'ia' });
+  let r;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      // text/plain: sin la consulta previa de CORS, como el resto de la API.
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ token: tokenGuardado(), personaId, skillId }),
+      signal: AbortSignal.timeout(90000),
+    });
+    r = await res.json();
+  } catch (e) {
+    throw Object.assign(new Error(e?.name === 'TimeoutError'
+      ? 'La IA tardó demasiado en responder. Intenta de nuevo.'
+      : 'No se pudo hablar con la IA. Revisa la conexión e intenta de nuevo.'), { codigo: 'ia' });
+  }
+  if (!r?.ok) throw Object.assign(new Error(r?.error?.mensaje ?? 'La IA no pudo sugerir nada esta vez.'), { codigo: r?.error?.codigo ?? 'ia' });
+  return r;
+}
 
 /* -------------------------------------------------------------------------
    Sesión
@@ -236,34 +264,28 @@ export function descartarSesion() {
    ------------------------------------------------------------------------- */
 
 /**
- * Perfil completo de una persona.
+ * Perfil completo de una persona, con los dos resultados del modelo V6
+ * (guia/MODELO-V6.md), que no se mezclan:
  *
- * `ajustes` permite sobrescribir puntajes por habilidad sin tocar el dato:
- * `{ [skillId]: 4 }`. Es lo que usa el simulador del tablero — cambia lo que se
- * ve, no lo que hay.
+ * - NIVEL: dónde está frente al cargo. Sale de la nivelación del líder.
+ *   `perfil_total` (40 a 100), `nivel`, `prioridades` (brechas contra el
+ *   nivel requerido) y `cumplimiento`.
+ * - DESEMPEÑO: cómo aplica lo que sabe. Sale de las notas de 1 a 5 de la
+ *   persona, su líder y su par, con el mismo peso. `desempeno`, `matriz`.
  */
-export function perfil(personaId, { ajustes = null } = {}) {
+export function perfil(personaId) {
   const p = persona(personaId);
   if (!p) return null;
   const c = cargo(p.cargo_id);
+  const niveles = nivelacionDe(personaId);
 
   const evs = datos.evalPorPersona.get(personaId) ?? [];
   const porSkill = new Map();
-  // Promedio por rol, no el último que llegó. Con dos pares asignados, asignar
-  // directo hacía que el segundo pisara al primero: el puntaje de "Pares" era
-  // en realidad el de un solo par. Es lo mismo que hace `v_eval_rol` en la base
-  // (avg por rol), así que las dos implementaciones vuelven a coincidir.
-  const acumulado = new Map();
   for (const e of evs) {
-    const clave = `${e.skill_id}|${e.rol}`;
-    const a = acumulado.get(clave) ?? { skill_id: e.skill_id, rol: e.rol, suma: 0, n: 0 };
-    a.suma += e.puntaje;
-    a.n += 1;
-    acumulado.set(clave, a);
-  }
-  for (const a of acumulado.values()) {
-    if (!porSkill.has(a.skill_id)) porSkill.set(a.skill_id, {});
-    porSkill.get(a.skill_id)[a.rol.toLowerCase()] = redondear(a.suma / a.n);
+    if (!porSkill.has(e.skill_id)) porSkill.set(e.skill_id, { puntajes: {}, comentarios: {} });
+    const rol = e.rol.toLowerCase();
+    porSkill.get(e.skill_id).puntajes[rol] = Number(e.puntaje);
+    if (e.comentario) porSkill.get(e.skill_id).comentarios[rol] = e.comentario;
   }
 
   // El universo de habilidades es el del cargo. Sin cargo no habría con qué
@@ -271,17 +293,10 @@ export function perfil(personaId, { ajustes = null } = {}) {
   const definicion = c?.habilidades ?? [];
   const habilidades = definicion.map(({ skill_id: sid, nivel_esperado }) => {
     const s = skill(sid);
-    const puntajes = porSkill.get(sid) ?? {};
-    const ajuste = ajustes?.[sid];
-
-    // Un ajuste del simulador reemplaza el consolidado, no un evaluador: es lo
-    // honesto, porque el líder está preguntando "¿y si esta habilidad valiera
-    // otra cosa?", no "¿y si yo hubiera calificado distinto?".
-    const pond = ajuste !== undefined && ajuste !== null
-      ? { valor: ajuste, concepto: conceptoDePuntaje(ajuste), evaluadoresFaltantes: [], completo: true }
-      : puntajePonderado(puntajes);
-
-    const nivelObservado = nivelDePuntaje(pond.valor);
+    const { puntajes = {}, comentarios = {} } = porSkill.get(sid) ?? {};
+    const pond = puntajePonderado(puntajes);
+    const nivel = niveles[sid] ?? null;
+    const b = brechaHabilidad({ nivelObservado: nivel, nivelEsperado: nivel_esperado });
     return {
       skill_id: sid,
       nombre: s?.nombre ?? sid,
@@ -290,41 +305,36 @@ export function perfil(personaId, { ajustes = null } = {}) {
       niveles: s?.niveles ?? {},
       nivel_esperado,
       nivel_esperado_label: NIVEL_ES[nivel_esperado] ?? nivel_esperado,
-      puntajes: {
-        employee: puntajes.employee ?? null,
-        leader: puntajes.leader ?? null,
-        peer: puntajes.peer ?? null,
-      },
+      nivel,
+      nivel_label: NIVEL_ES[nivel] ?? nivel,
+      nivel_descripcion: nivel ? (s?.niveles?.[nivel] ?? '') : '',
+      severidad: b.severidad,
+      escalones: b.escalones,
+      brecha_cumple: b.cumple === true,
+      puntajes: { employee: puntajes.employee ?? null, leader: puntajes.leader ?? null, peer: puntajes.peer ?? null },
+      comentarios,
       promedio: pond.valor,
       concepto: pond.concepto,
       evaluadores_faltantes: pond.evaluadoresFaltantes,
       completo: pond.completo,
-      simulado: ajuste !== undefined && ajuste !== null,
-      nivel: nivelObservado,
-      nivel_label: NIVEL_ES[nivelObservado] ?? nivelObservado,
-      nivel_descripcion: nivelObservado ? (s?.niveles?.[nivelObservado] ?? '') : '',
-      ...derivarBrecha(nivelObservado, nivel_esperado),
+      diagnostico: diagnosticar(b.escalones, pond.valor),
     };
   });
 
+  const niveladas = habilidades.filter((h) => h.nivel);
   const evaluadas = habilidades.filter((h) => h.promedio !== null);
 
   const porCategoria = {};
-  const promedioCategoria = {};
-  // G2: el valor que la categoría tendría si cada habilidad estuviera justo en el
-  // nivel que el cargo espera. Misma fórmula que el observado (promedio de los
-  // valores de nivel), así que las dos barras son comparables en el mismo eje.
   const esperadoCategoria = {};
-  // G1: cómo ve cada evaluador cada categoría, en la escala 1-5 del formulario.
+  const promedioCategoria = {};
   const miradas = {};
   for (const { key } of CATEGORIAS) {
     const delCargo = habilidades.filter((h) => h.tipo === key);
-    if (delCargo.length) {
-      esperadoCategoria[key] = perfilDeNiveles(delCargo.map((h) => h.nivel_esperado)).valor;
-    }
+    if (delCargo.length) esperadoCategoria[key] = perfilDeNiveles(delCargo.map((h) => h.nivel_esperado)).valor;
+    const nivDe = niveladas.filter((h) => h.tipo === key);
+    if (nivDe.length) porCategoria[key] = perfilDeNiveles(nivDe.map((h) => h.nivel)).valor;
     const del = evaluadas.filter((h) => h.tipo === key);
     if (!del.length) continue;
-    porCategoria[key] = perfilDeNiveles(del.map((h) => h.nivel)).valor;
     promedioCategoria[key] = redondear(del.reduce((a, h) => a + h.promedio, 0) / del.length);
     miradas[key] = {};
     for (const rol of ['employee', 'leader', 'peer']) {
@@ -334,15 +344,17 @@ export function perfil(personaId, { ajustes = null } = {}) {
   }
 
   const total = totalGeneral(porCategoria, { ponderado: true });
+  const requerido = totalGeneral(esperadoCategoria, { ponderado: true });
+  // El desempeño general usa los mismos pesos de categoría (50/25/25).
+  const desempeno = totalGeneral(promedioCategoria, { ponderado: true });
   const cerca = margenDeBanda(total.valor);
 
-  const conReferencia = habilidades.filter((h) => h.nivel_esperado && h.promedio !== null);
+  const conReferencia = habilidades.filter((h) => h.nivel_esperado && h.nivel);
   const cumplimiento = conReferencia.length
     ? { cumple: conReferencia.filter((h) => h.brecha_cumple).length, total: conReferencia.length }
     : null;
 
-  const categoriasDelCargo = new Set(
-    definicion.map(({ skill_id: sid }) => skill(sid)?.tipo).filter(Boolean));
+  const categoriasDelCargo = new Set(definicion.map(({ skill_id: sid }) => skill(sid)?.tipo).filter(Boolean));
   const categoriasFaltantes = [...categoriasDelCargo]
     .filter((cat) => !evaluadas.some((h) => h.tipo === cat))
     .map((cat) => CATEGORIAS.find((x) => x.key === cat)?.label ?? cat);
@@ -351,30 +363,55 @@ export function perfil(personaId, { ajustes = null } = {}) {
     persona: p,
     cargo: c,
     habilidades,
-    prioridades: ordenarPorPrioridad(
-      habilidades.map((h) => ({ ...h, brecha: { escalones: h.escalones } })))
+    estado: progresoDe(personaId),
+    niveladas: niveladas.length,
+    // Brechas de nivel, de la más profunda a la más leve.
+    prioridades: ordenarPorPrioridad(habilidades.map((h) => ({ ...h, brecha: { escalones: h.escalones } })))
       .filter((h) => h.severidad === 'brecha-critica' || h.severidad === 'brecha-leve'),
     perfil_por_categoria: porCategoria,
     esperado_por_categoria: esperadoCategoria,
     promedio_por_categoria: promedioCategoria,
     miradas_por_categoria: miradas,
     matriz: ubicarEnMatriz(promedioCategoria),
-    promedio_general: evaluadas.length
-      ? redondear(evaluadas.reduce((a, h) => a + h.promedio, 0) / evaluadas.length) : null,
+    desempeno: desempeno.valor,
     perfil_total: total.valor,
     nivel: total.nivel,
     nivel_es: NIVEL_ES[total.nivel] ?? total.nivel,
+    requerido_total: requerido.valor,
+    nivel_requerido: requerido.nivel,
+    nivel_requerido_es: NIVEL_ES[requerido.nivel] ?? requerido.nivel,
     cumplimiento,
     margen_banda: cerca?.margen ?? null,
     banda_vecina: cerca?.vecina ?? null,
     cerca_de_umbral: Boolean(cerca?.cerca),
     categorias_faltantes: categoriasFaltantes,
     evaluadores_faltantes: rolesAusentes(habilidades),
-    // Sin estas dos cifras, «sin brechas» no distingue «todo en nivel» de
-    // «nadie evaluó todavía»: al abrir cada ronda todos parecían en nivel.
     evaluadas: evaluadas.length,
     sin_evaluar: habilidades.length - evaluadas.length,
   };
+}
+
+/* -------------------------------------------------------------------------
+   Diagnóstico por habilidad: nivel frente al requerido × desempeño
+   -------------------------------------------------------------------------
+   Es el insumo de las sugerencias del plan (guia/MODELO-V6.md). Cuando la IA
+   esté conectada por n8n recibe esta misma clave, más el resto del contexto.
+   ------------------------------------------------------------------------- */
+
+export const DIAGNOSTICOS = {
+  'debajo-bajo': { titulo: 'Prioridad', texto: 'Está por debajo del nivel del cargo y el desempeño también es bajo: hay que subir el conocimiento y acompañar su aplicación.' },
+  'debajo-bueno': { titulo: 'Le pone ganas', texto: 'Rinde bien, pero le falta conocimiento para el nivel del cargo: conviene reforzar las habilidades que lo sostienen.' },
+  'igual-bajo': { titulo: 'No lo está aplicando', texto: 'Tiene el nivel que pide el cargo, pero el desempeño es bajo: vale la pena entender qué le impide aplicarlo.' },
+  'igual-bueno': { titulo: 'En lo esperado', texto: 'Tiene el nivel del cargo y lo aplica bien.' },
+  'encima-bajo': { titulo: 'Conocimiento sin aplicar', texto: 'Sabe más de lo que pide el cargo, pero no se está viendo en su trabajo.' },
+  'encima-bueno': { titulo: 'Fortaleza', texto: 'Sabe más de lo que pide el cargo y lo aplica: es un camino posible de especialización.' },
+};
+
+function diagnosticar(escalones, desempeno) {
+  if (escalones === null || escalones === undefined || desempeno === null || desempeno === undefined) return null;
+  const nivel = escalones < 0 ? 'debajo' : escalones === 0 ? 'igual' : 'encima';
+  const clave = `${nivel}-${desempeno < NOTA_CON_COMENTARIO ? 'bajo' : 'bueno'}`;
+  return { clave, ...DIAGNOSTICOS[clave] };
 }
 
 /* -------------------------------------------------------------------------
@@ -521,14 +558,51 @@ export function esInterino(p) {
  * El borrador vive en localStorage con la misma clave que arma el asistente.
  */
 export function estadoEvaluacion(evaluadoId, rol) {
-  const enviada = (datos?.evalPorPersona.get(evaluadoId) ?? [])
-    .some((e) => e.rol === rol && (rol === 'Employee' || e.evaluador === 'yo'));
+  const enviada = (datos?.evalPorPersona.get(evaluadoId) ?? []).some((e) => e.rol === rol && e.evaluador === 'yo');
   if (enviada) return { estado: 'enviada', respondidas: 0 };
   const clave = ['cdp_draft', ronda()?.id ?? 'ronda', rol, rol === 'Peer' ? 'Interno' : '-',
     datos?.usuarioId, evaluadoId].join('_');
+  // Se cuentan las respuestas que el asistente daría por buenas, sobre las
+  // habilidades vigentes del cargo: contar claves del borrador sumaba notas a
+  // medio escribir, notas bajas sin comentario y habilidades ya retiradas, y el
+  // «Continuar (5 de 20)» no coincidía con lo que mostraba el asistente.
+  const c = cargo(persona(evaluadoId)?.cargo_id);
+  const vigentes = (c?.habilidades ?? []).map((h) => skill(h.skill_id))
+    .filter((s) => s && s.activa !== false && ['Funcion', 'Hard Skill', 'Soft Skill'].includes(s.tipo))
+    .map((s) => s.id);
+  const valida = (r) => {
+    const n = Number(String(r?.puntaje ?? '').replace(',', '.'));
+    if (!Number.isFinite(n) || n < 1 || n > 5 || Math.abs(Math.round(n * 10) / 10 - n) >= 1e-9) return false;
+    return n >= NOTA_CON_COMENTARIO || Boolean(String(r.comentario ?? '').trim());
+  };
   let respondidas = 0;
-  try { respondidas = Object.keys(JSON.parse(localStorage.getItem(clave) || '{}')).length; } catch { /* sin almacenamiento */ }
+  try {
+    const borrador = JSON.parse(localStorage.getItem(clave) || '{}');
+    respondidas = vigentes.filter((id) => valida(borrador[id])).length;
+  } catch { /* sin almacenamiento */ }
   return { estado: respondidas ? 'borrador' : 'pendiente', respondidas };
+}
+
+/**
+ * En qué paso está la evaluación de un reporte, mirado por su líder. Un solo
+ * texto y una sola acción: lo que el líder tiene que hacer ahora. Los textos
+ * de cada paso viven en PASOS (lib/ui.js).
+ */
+export function pasoDelLider(personaId) {
+  const p = persona(personaId);
+  const c = cargo(p?.cargo_id);
+  const total = c?.habilidades?.length ?? 0;
+  const pr = progresoDe(personaId);
+  const niveladas = Object.keys(nivelacionDe(personaId)).length;
+  if (!total) return { paso: 'sin-cargo' };
+  // Aprobada no es el final: sin prioridades en el plan, lo que toca es armarlo.
+  // Quien mire si está aprobada usa `pr.aprobada`, no el nombre del paso.
+  if (pr?.aprobada) return { paso: planDe(personaId).length ? 'aprobada' : 'plan', pr };
+  if (niveladas < total) return { paso: 'nivelar', niveladas, total, pr };
+  if (!pr?.par_id) return { paso: 'par', pr };
+  if ((pr?.Leader ?? 0) < total) return { paso: 'calificar', pr };
+  if (!pr?.completa) return { paso: 'esperando', pr };
+  return { paso: 'aprobar', pr };
 }
 
 /** Cuántas evaluaciones hay sin enviar en este navegador (para avisar al salir). */
@@ -643,10 +717,17 @@ export function avisosEquipo(perfiles) {
    Pendientes — lo que le da ritmo a la sesión
    ------------------------------------------------------------------------- */
 
-function tieneEvaluacion(evaluadoId, rol, mia = false) {
+function tieneEvaluacion(evaluadoId, rol) {
   const evs = datos.evalPorPersona.get(evaluadoId) ?? [];
-  return evs.some((e) => e.rol === rol && (!mia || e.evaluador === 'yo'));
+  return evs.some((e) => e.rol === rol && e.evaluador === 'yo');
 }
+
+const TAREA_LIDER = {
+  nivelar: (p) => ({ titulo: `Asignar los niveles de ${p.nombre}`, detalle: 'El primer paso: en qué nivel está hoy en cada habilidad.', ruta: `#/nivelar/${p.id}` }),
+  par: (p) => ({ titulo: `Elegir el par de ${p.nombre}`, detalle: 'Alguien que trabaje con esta persona y pueda calificar su desempeño.', ruta: `#/persona/${p.id}` }),
+  calificar: (p) => ({ titulo: `Calificar a ${p.nombre}`, detalle: 'Notas de 1 a 5 de su desempeño.', ruta: `#/evaluar/${p.id}` }),
+  aprobar: (p) => ({ titulo: `Revisar y aprobar la evaluación de ${p.nombre}`, detalle: 'Los tres terminaron: ya puedes ver todas las notas.', ruta: `#/persona/${p.id}` }),
+};
 
 /**
  * Tareas abiertas del usuario en sesión, en el orden en que conviene hacerlas:
@@ -659,26 +740,22 @@ export function pendientes(personaId) {
   if (!p || !ronda()?.abierta) return [];
   const tareas = [];
 
-  if (p.cargo_id && !tieneEvaluacion(p.id, 'Employee')) {
+  if (p.cargo_id && !progresoDe(p.id)?.aprobada && !tieneEvaluacion(p.id, 'Employee')) {
     tareas.push({
       tipo: 'autoevaluacion', ruta: '#/autoevaluacion',
-      titulo: 'Tu autoevaluación', detalle: 'Sin ella tu perfil se calcula con dos de tres miradas.',
+      titulo: 'Tu autoevaluación', detalle: 'Califica de 1 a 5 cómo aplicas cada habilidad de tu cargo.',
     });
   }
 
   for (const p2 of reportesDirectos(p.id)) {
-    if (p2.cargo_id && !tieneEvaluacion(p2.id, 'Leader', true)) {
-      tareas.push({
-        tipo: 'equipo', ruta: `#/evaluar/${p2.id}`, personaId: p2.id,
-        titulo: `Evaluar a ${p2.nombre}`,
-        detalle: cargo(p2.cargo_id)?.nombre ?? '',
-      });
-    }
+    if (!p2.cargo_id) continue;
+    const { paso } = pasoDelLider(p2.id);
+    if (TAREA_LIDER[paso]) tareas.push({ tipo: 'equipo', paso, personaId: p2.id, ...TAREA_LIDER[paso](p2) });
   }
 
   for (const parId of p.evalua_como_par ?? []) {
     const p2 = persona(parId);
-    if (p2 && p2.cargo_id && !tieneEvaluacion(p2.id, 'Peer', true)) {
+    if (p2 && p2.cargo_id && !tieneEvaluacion(p2.id, 'Peer')) {
       tareas.push({
         tipo: 'par', ruta: `#/evaluar/${p2.id}`, personaId: p2.id,
         titulo: `Evaluar a ${p2.nombre} como par`,
@@ -690,25 +767,15 @@ export function pendientes(personaId) {
   return tareas;
 }
 
-/* -------------------------------------------------------------------------
-   Respuestas con las que abre el formulario
-   -------------------------------------------------------------------------
-   Abrir una evaluación ya enviada muestra lo que se envió, no un formulario
-   en blanco: "Revisar mi evaluación" que obliga a contestar de nuevo no
-   revisa nada.
-   ------------------------------------------------------------------------- */
-
-const PUNTAJE_A_NIVEL = Object.fromEntries(
-  Object.entries(NIVEL_A_PUNTAJE).map(([nivel, puntaje]) => [puntaje, nivel]));
-
-/** Lo que quien está en sesión ya envió sobre esta persona: `{ skillId: nivel }`, o null. */
+/**
+ * Lo que quien está en sesión ya envió sobre esta persona:
+ * `{ skillId: { puntaje, comentario } }`, o null. Abrir una evaluación ya
+ * enviada muestra lo que se envió, no un formulario en blanco.
+ */
 export function respuestasEnviadas(evaluadoId, rol) {
-  const propias = (datos?.evalPorPersona.get(evaluadoId) ?? [])
-    .filter((e) => e.rol === rol && e.evaluador === 'yo');
+  const propias = (datos?.evalPorPersona.get(evaluadoId) ?? []).filter((e) => e.rol === rol && e.evaluador === 'yo');
   if (!propias.length) return null;
-  return Object.fromEntries(propias
-    .map((e) => [e.skill_id, PUNTAJE_A_NIVEL[e.puntaje] ?? (e.puntaje <= 2 ? 'Basic' : null)])
-    .filter(([, nivel]) => nivel));
+  return Object.fromEntries(propias.map((e) => [e.skill_id, { puntaje: Number(e.puntaje), comentario: e.comentario ?? '' }]));
 }
 
 /** El rol con el que este usuario evalúa a otra persona, o null. El servidor decide igual. */
@@ -734,40 +801,72 @@ function avisarCambio(que) {
 }
 
 /**
- * Envía una evaluación. El servidor decide el rol por la relación y reemplaza
- * las respuestas previas de este evaluador: reenviar no duplica el promedio.
+ * Envía una evaluación: `respuestas` = `{ skillId: { puntaje, comentario } }`.
+ * El servidor decide el rol por la relación y reemplaza las respuestas previas
+ * de este evaluador. Se recarga después: terminar puede completar la
+ * evaluación, y eso cambia lo que el líder puede ver.
  */
 export async function guardarEvaluacion({ evaluadoId, respuestas }) {
   const r = await llamar('guardarEvaluacion', { evaluadoId, respuestas });
-  const evs = datos.evalPorPersona.get(evaluadoId) ?? [];
-  const restantes = evs.filter((e) => !(e.rol === r.rol && e.evaluador === 'yo'));
-  for (const [skillId, puntaje] of Object.entries(respuestas)) {
-    restantes.push({ persona_id: evaluadoId, skill_id: skillId, rol: r.rol, evaluador: 'yo', puntaje: Number(puntaje) });
-  }
-  datos.evalPorPersona.set(evaluadoId, restantes);
+  await recargarSinAviso();
   avisarCambio('evaluacion');
-  return { guardadas: r.guardadas };
+  return { guardadas: r.guardadas, completa: r.completa };
 }
 
-/* --- Planes de desarrollo ------------------------------------------------ */
+/** La nivelación del líder: `niveles` = `{ skillId: nivel }`. */
+export async function guardarNivelacion(personaId, niveles) {
+  const r = await llamar('guardarNivelacion', { personaId, niveles });
+  const actual = { ...nivelacionDe(personaId) };
+  for (const [sid, nivel] of Object.entries(niveles)) { if (nivel) actual[sid] = nivel; else delete actual[sid]; }
+  datos.nivelacion.set(personaId, actual);
+  avisarCambio('nivelacion');
+  return r;
+}
 
-export const planesDe = (personaId) => (datos?.planes ?? [])
-  .filter((x) => x.persona_id === personaId);
+/** El líder elige el par (uno). Vacío lo quita. */
+export async function elegirPar(evaluadoId, evaluadorId) {
+  const r = await llamar('elegirPar', { evaluadoId, evaluadorId });
+  await recargarSinAviso();
+  avisarCambio('par');
+  return r;
+}
 
-export const plan = (id) => (datos?.planes ?? []).find((x) => x.id === id) ?? null;
+export async function aprobarEvaluacion(personaId) {
+  await llamar('aprobarEvaluacion', { personaId });
+  await recargarSinAviso();
+  avisarCambio('aprobacion');
+}
 
-export async function guardarPlan({ id = null, personaId, titulo, objetivo, propuesta, skillIds = [] }) {
-  const r = await llamar('guardarPlan', { id, personaId, titulo, objetivo, propuesta, skillIds });
-  const i = datos.planes.findIndex((x) => x.id === r.plan.id);
-  if (i >= 0) datos.planes[i] = r.plan; else datos.planes.push(r.plan);
+async function recargarSinAviso() {
+  try { await iniciar(); } catch { document.dispatchEvent(new CustomEvent('cdp:recarga-fallida')); }
+}
+
+/* --- Plan 70/20/10 -------------------------------------------------------- */
+
+export const planDe = (personaId) => (datos?.prioridades ?? []).filter((x) => x.persona_id === personaId);
+
+function ponerPrioridad(x) {
+  const i = datos.prioridades.findIndex((y) => y.id === x.id);
+  if (i >= 0) datos.prioridades[i] = x; else datos.prioridades.push(x);
+}
+
+export async function guardarPrioridad(valores) {
+  const r = await llamar('guardarPrioridad', valores);
+  ponerPrioridad(r.prioridad);
   avisarCambio('plan');
-  return r.plan;
+  return r.prioridad;
 }
 
-export async function borrarPlan(id) {
-  await llamar('borrarPlan', { id });
-  const i = datos.planes.findIndex((x) => x.id === id);
-  if (i >= 0) datos.planes.splice(i, 1);
+export async function estadoPrioridad(id, metodo, estado) {
+  const r = await llamar('estadoPrioridad', { id, metodo, estado });
+  if (r.prioridad) ponerPrioridad(r.prioridad);
+  avisarCambio('plan');
+  return r.prioridad;
+}
+
+export async function borrarPrioridad(id) {
+  await llamar('borrarPrioridad', { id });
+  datos.prioridades = datos.prioridades.filter((x) => x.id !== id);
   avisarCambio('plan');
 }
 
@@ -819,6 +918,11 @@ export const fijarAdministrador = (personaId, activo) =>
 export const anularEvaluacion = (evaluadoId, evaluadorId, rol, motivo, anulada = true) =>
   admin('admin.anularEvaluacion', { evaluadoId, evaluadorId, rol, motivo, anulada });
 
+export const reabrirEvaluacion = (personaId, motivo) => admin('admin.reabrirEvaluacion', { personaId, motivo });
+
+/** Un Excel ya leído en el navegador. No recarga: la pantalla recarga una vez al final del lote. */
+export const importarExcel = (datos) => llamar('admin.importar', datos);
+
 /** Consulta de la auditoría. No recarga: solo lee. */
 export const auditoria = (filtros = {}, pagina = 0, tamano = 100) =>
   llamar('admin.auditoria', { filtros, pagina, tamano });
@@ -839,5 +943,5 @@ function aFilaHabilidad(cambios) {
 export const actualizarSkill = (id, cambios) => actualizar('habilidad', id, aFilaHabilidad(cambios));
 export const crearSkill = (valores) => crear('habilidad', aFilaHabilidad(valores));
 
-/** Valor del nivel, reexportado para que las vistas no importen dos módulos. */
-export { valorNivel };
+/** Valor y banda del nivel, reexportados para que las vistas no importen dos módulos. */
+export { valorNivel, nivelDeValor };

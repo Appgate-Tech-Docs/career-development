@@ -16,10 +16,11 @@
  * Space selection, and "3 of 4" group semantics come from the platform.
  */
 
-import { esc, icon, toast, withBusy, emptyState, sincronizarScrollables } from './ui.js';
 import {
-  NIVEL_A_PUNTAJE, NIVEL_ORDEN, NIVEL_LABEL,
-  cargoPorNombre, normalizar, valorNivel,
+  esc, icon, toast, withBusy, emptyState, sincronizarScrollables, setFieldError,
+} from './ui.js';
+import {
+  NIVEL_ORDEN, NIVEL_LABEL, cargoPorNombre, normalizar, conceptoEs,
 } from './modelo.js';
 import { CORREO_AYUDA } from '../config.js';
 
@@ -129,7 +130,13 @@ function preguntasPorCargo(activas, persona, { soloHardSkills }) {
  * @param {object[]} config.preguntas      from buildPreguntas()
  * @param {string}   config.reviewTitle
  * @param {function} config.onFinish       called after a successful submit
- * @param {object?}  config.respuestasIniciales  { skillId: nivel } con el que
+ * @param {string?}  config.modo         'nota' (1 a 5, por defecto) | 'nivel'
+ *                                        (la nivelación del líder)
+ * @param {object?}  config.nivelesAsignados  { skillId: nivel }: la referencia
+ *                                        que ve quien califica (no el par)
+ * @param {number?}  config.notaConComentario  bajo esta nota el comentario es obligatorio
+ * @param {object?}  config.respuestasIniciales  { skillId: nivel } o
+ *                                        { skillId: { puntaje, comentario } } con lo que
  *                                        abre el formulario si no hay borrador
  * @param {string?}  config.origenRespuestas     'precargada' | 'enviada': de
  *                                        dónde vienen, para decirlo en la revisión
@@ -139,6 +146,8 @@ export function startWizard(config) {
   if (!mount) return null;
 
   const { rolEvaluador, tipoEvaluacion = null, evaluador, evaluado, preguntas } = config;
+  const modo = config.modo ?? 'nota';
+  const minimoSinComentario = config.notaConComentario ?? 3;
 
   if (!preguntas.length) {
     mount.innerHTML = emptyState({
@@ -166,9 +175,20 @@ export function startWizard(config) {
     ?? String(evaluador.nombre).trim().toLowerCase().replace(/\s+/g, ' ');
 
   const draftKey = [
-    'cdp_draft', config.claveRonda ?? 'ronda', rolEvaluador, tipoEvaluacion ?? '-',
+    modo === 'nivel' ? 'cdp_draft_nivel' : 'cdp_draft', config.claveRonda ?? 'ronda', rolEvaluador, tipoEvaluacion ?? '-',
     claveEvaluador, evaluado.id,
   ].join('_');
+
+  /** Una nota válida: de 1 a 5, con un decimal como máximo. */
+  const notaValida = (v) => {
+    const n = Number(String(v ?? '').replace(',', '.'));
+    return Number.isFinite(n) && n >= 1 && n <= 5 && Math.abs(Math.round(n * 10) / 10 - n) < 1e-9 ? n : null;
+  };
+  const necesitaComentario = (r) => r?.puntaje !== undefined && r.puntaje < minimoSinComentario;
+  /** Lista para enviar: en modo nota, la nota válida y, si es baja, su comentario. */
+  const respondida = (r) => (modo === 'nivel'
+    ? Boolean(r?.nivel)
+    : notaValida(r?.puntaje) !== null && (!necesitaComentario(r) || Boolean(String(r.comentario ?? '').trim())));
 
   const state = {
     respuestas: readDraft(draftKey),
@@ -198,7 +218,7 @@ export function startWizard(config) {
   });
 
   /** Answered count, always derived from the live question set. */
-  const contarRespondidas = () => preguntas.filter((p) => state.respuestas[p.id]).length;
+  const contarRespondidas = () => preguntas.filter((p) => respondida(state.respuestas[p.id])).length;
 
   /* Respuestas iniciales, solo si no hay un borrador propio.
      El borrador manda porque es trabajo de la persona: si empezó a cambiar las
@@ -210,9 +230,11 @@ export function startWizard(config) {
      caía en la pregunta 1 en blanco. */
   const huboBorrador = contarRespondidas() > 0;
   if (!huboBorrador && config.respuestasIniciales) {
-    Object.entries(config.respuestasIniciales).forEach(([skillId, nivel]) => {
-      if (idsVigentes.has(skillId) && NIVEL_A_PUNTAJE[nivel] !== undefined) {
-        state.respuestas[skillId] = { nivel, puntaje: NIVEL_A_PUNTAJE[nivel] };
+    Object.entries(config.respuestasIniciales).forEach(([skillId, v]) => {
+      if (!idsVigentes.has(skillId)) return;
+      if (modo === 'nivel' && NIVEL_ORDEN.includes(v)) state.respuestas[skillId] = { nivel: v };
+      if (modo === 'nota' && notaValida(v?.puntaje) !== null) {
+        state.respuestas[skillId] = { puntaje: notaValida(v.puntaje), comentario: v.comentario ?? '' };
       }
     });
   }
@@ -228,7 +250,7 @@ export function startWizard(config) {
      answered all 56 questions and closed the tab before submitting came back to
      question 1 with no route to the submit button but 56 more clicks — the
      difference between submitting and giving up. */
-  const primeraSinResponder = preguntas.findIndex((p) => !state.respuestas[p.id]);
+  const primeraSinResponder = preguntas.findIndex((p) => !respondida(state.respuestas[p.id]));
   if (primeraSinResponder === -1) {
     state.step = 'review';
   } else {
@@ -272,6 +294,7 @@ export function startWizard(config) {
     const total = preguntas.length;
     const numero = state.indice + 1;
     const elegido = state.respuestas[skill.id]?.nivel ?? null;
+    const actual = state.respuestas[skill.id] ?? {};
     const respondidas = contarRespondidas();
 
     mount.innerHTML = `
@@ -285,22 +308,7 @@ export function startWizard(config) {
         <h2 class="wizard__skill" id="wizard-skill"><span class="sr-only">Pregunta ${numero} de ${total}: </span>${esc(String(skill.nombre).trim())}</h2>
         ${skill.descripcion ? `<p class="wizard__desc">${esc(skill.descripcion)}</p>` : ''}
 
-        <!-- A real fieldset + radio group. Arrow keys move between options,
-             Space selects, and the group is announced as "N of 4" — none of
-             which the PoC's clickable <div>s provided. -->
-        <fieldset class="choices">
-          <legend class="sr-only">Nivel de ${esc(String(skill.nombre).trim())}</legend>
-          ${NIVEL_ORDEN.map((nivel) => `
-            <label class="choice">
-              <input class="choice__input" type="radio" name="nivel-${esc(skill.id)}"
-                     value="${esc(nivel)}" ${elegido === nivel ? 'checked' : ''}>
-              <span class="choice__body">
-                <span class="choice__name">${esc(NIVEL_LABEL[nivel])}</span>
-                <span class="choice__desc">${esc(skill.niveles?.[nivel] || 'Sin descripción disponible.')}</span>
-              </span>
-            </label>
-          `).join('')}
-        </fieldset>
+        ${modo === 'nivel' ? cuerpoNivel(skill, elegido) : cuerpoNota(skill, actual)}
       </div>
 
       <div class="wizard__nav">
@@ -308,7 +316,7 @@ export function startWizard(config) {
                 ${!state.desdeRevision && state.indice === 0 ? 'disabled' : ''}>${
           state.desdeRevision ? 'Cancelar' : 'Atrás'}</button>
         <button type="button" class="btn btn--primary" id="wizard-next"
-                ${elegido ? '' : 'disabled'}>${etiquetaSiguiente()}</button>
+                ${modo === 'nota' || respondida(actual) ? '' : 'disabled'}>${etiquetaSiguiente()}</button>
       </div>
 
       <p class="wizard__hint text-xs text-muted">
@@ -318,10 +326,7 @@ export function startWizard(config) {
 
     mount.querySelectorAll('.choice__input').forEach((input) => {
       input.addEventListener('change', () => {
-        state.respuestas[skill.id] = {
-          nivel: input.value,
-          puntaje: NIVEL_A_PUNTAJE[input.value],
-        };
+        state.respuestas[skill.id] = { nivel: input.value };
         saveDraft();
         mount.querySelector('#wizard-next').disabled = false;
         // Updated in place, not on navigation. The first thing anyone does on a
@@ -330,6 +335,9 @@ export function startWizard(config) {
         actualizarProgreso();
       });
     });
+    // En modo nota «Siguiente» no se deshabilita: al pulsarlo sin una respuesta
+    // completa dice qué falta junto al campo, en vez de quedar gris sin explicar.
+    const nota = modo === 'nota' ? conectarNota(skill) : null;
 
     mount.querySelector('#wizard-back').addEventListener('click', () => {
       // En un desvío desde la revisión, «Atrás» caminaba hacia la pregunta
@@ -345,6 +353,7 @@ export function startWizard(config) {
     });
 
     mount.querySelector('#wizard-next').addEventListener('click', () => {
+      if (nota && !nota.validar()) return;
       if (state.desdeRevision || state.indice === total - 1) {
         irARevision();
         return;
@@ -353,6 +362,154 @@ export function startWizard(config) {
       render();
       focusHeading();
     });
+  }
+
+  /* ---------------------------------------------------- los dos cuerpos */
+
+  function cuerpoNivel(skill, elegido) {
+    // A real fieldset + radio group: arrow keys move between options, Space
+    // selects, and the group is announced as "N of 4".
+    return `
+        <fieldset class="choices">
+          <legend class="sr-only">Nivel de ${esc(String(skill.nombre).trim())}</legend>
+          ${NIVEL_ORDEN.map((nivel) => `
+            <label class="choice">
+              <input class="choice__input" type="radio" name="nivel-${esc(skill.id)}"
+                     value="${esc(nivel)}" ${elegido === nivel ? 'checked' : ''}>
+              <span class="choice__body">
+                <span class="choice__name">${esc(NIVEL_LABEL[nivel])}${
+                  skill.nivel_esperado === nivel ? ' <span class="badge badge--neutral">El que pide el cargo</span>' : ''}</span>
+                <span class="choice__desc">${esc(skill.niveles?.[nivel] || 'Sin descripción disponible.')}</span>
+              </span>
+            </label>
+          `).join('')}
+        </fieldset>`;
+  }
+
+  function cuerpoNota(skill, actual) {
+    const nivel = config.nivelesAsignados?.[skill.id];
+    const valor = actual.puntaje ?? '';
+    const baja = necesitaComentario(actual);
+    const id = esc(skill.id);
+    return `
+        ${nivel ? `
+          <div class="card card--sunken wizard__referencia">
+            <p class="label-micro">Nivel asignado</p>
+            <p><strong>${esc(NIVEL_LABEL[nivel] ?? nivel)}</strong></p>
+            ${skill.niveles?.[nivel] ? `<p class="text-sm text-muted">${esc(skill.niveles[nivel])}</p>` : ''}
+          </div>` : ''}
+        <div class="field nota">
+          <label class="field__label" for="nota-${id}">Nota de desempeño <span class="text-muted">de 1 a 5</span></label>
+          <div class="nota__fila">
+            <!-- Atajo para el mouse: el valor real lo lleva el campo de texto. -->
+            <input class="nota__rango" type="range" min="1" max="5" step="0.1" value="${esc(valor || 3)}"
+                   aria-hidden="true" tabindex="-1" data-rango ${valor === '' ? 'data-vacio' : ''}>
+            <input class="input nota__numero numeric" id="nota-${id}" type="text" inputmode="decimal"
+                   autocomplete="off" value="${esc(String(valor).replace('.', ','))}" placeholder="—"
+                   aria-describedby="nota-ayuda nota-concepto" data-nota>
+          </div>
+          <p class="field__hint" id="nota-ayuda">Puedes usar un decimal, por ejemplo 3,7. El 1 es lo más bajo.</p>
+          <p class="nota__concepto text-sm" id="nota-concepto">${conceptoTexto(valor)}</p>
+          <p class="field__error" id="nota-${id}-error"></p>
+        </div>
+        <div class="field nota__comentario">
+          <label class="field__label" for="comentario-${id}">Comentario
+            <span class="field__required" data-comentario-estado>${baja ? `(obligatorio con nota menor a ${minimoSinComentario})` : '(opcional)'}</span></label>
+          <textarea class="textarea" id="comentario-${id}" rows="3" maxlength="2000" data-comentario
+                    aria-required="${baja}" aria-describedby="comentario-ayuda">${esc(actual.comentario ?? '')}</textarea>
+          <p class="field__hint" id="comentario-ayuda">Qué observaste. Un ejemplo concreto vale más que un adjetivo.</p>
+          <p class="field__error" id="comentario-${id}-error"></p>
+        </div>`;
+  }
+
+  /** Solo el concepto: el número ya está en el campo, repetirlo era ruido. */
+  function conceptoTexto(v) {
+    const n = notaValida(v);
+    return n === null ? '' : esc(conceptoEs(n) ?? '');
+  }
+
+  function conectarNota(skill) {
+    const numero = mount.querySelector('[data-nota]');
+    const rango = mount.querySelector('[data-rango]');
+    const comentario = mount.querySelector('[data-comentario]');
+    const MSG_NOTA = 'Escribe una nota de 1 a 5, con un decimal como máximo, por ejemplo 3,7.';
+    const MSG_COMENTARIO = `Con una nota menor a ${minimoSinComentario}, cuenta qué viste: sirve para la conversación con la persona.`;
+    // El error del comentario espera a que la persona salga del campo o intente
+    // seguir: marcarlo apenas escribe una nota baja la regañaba antes de tiempo.
+    let comentarioTocado = false;
+
+    /** Error de la nota: texto que no es una nota válida, o vacío al intentar seguir. */
+    const marcarNota = (forzar = false) => {
+      const texto = numero.value.trim();
+      const mala = texto === '' ? forzar : notaValida(texto) === null;
+      setFieldError(numero, mala ? MSG_NOTA : null);
+      return !mala;
+    };
+    const marcarComentario = () => {
+      const r = state.respuestas[skill.id] ?? {};
+      const falta = necesitaComentario(r) && !String(r.comentario ?? '').trim();
+      setFieldError(comentario, falta && comentarioTocado ? MSG_COMENTARIO : null);
+      return !falta;
+    };
+    const pintar = () => {
+      const r = state.respuestas[skill.id] ?? {};
+      const baja = necesitaComentario(r);
+      mount.querySelector('[data-comentario-estado]').textContent = baja
+        ? `(obligatorio con nota menor a ${minimoSinComentario})` : '(opcional)';
+      comentario.setAttribute('aria-required', String(baja));
+      marcarComentario();
+      // Sin nota el deslizador no finge un valor: queda «vacío» (sin color)
+      // hasta que haya una, y vuelve a estarlo si se borra el texto.
+      const n = notaValida(numero.value);
+      rango.toggleAttribute('data-vacio', n === null);
+      if (numero.value.trim() === '') rango.value = 3;
+      mount.querySelector('#nota-concepto').innerHTML = conceptoTexto(numero.value);
+      saveDraft();
+      actualizarProgreso();
+    };
+    const fijar = (v) => {
+      const n = notaValida(v);
+      const previo = state.respuestas[skill.id] ?? {};
+      if (n === null) { const { puntaje, ...resto } = previo; state.respuestas[skill.id] = resto; }
+      else state.respuestas[skill.id] = { ...previo, puntaje: n };
+    };
+    numero.addEventListener('input', () => {
+      fijar(numero.value);
+      if (notaValida(numero.value) !== null) rango.value = notaValida(numero.value);
+      marcarNota();
+      pintar();
+    });
+    numero.addEventListener('blur', () => marcarNota());
+    rango.addEventListener('input', () => {
+      numero.value = String(Number(rango.value)).replace('.', ',');
+      fijar(rango.value);
+      marcarNota();
+      pintar();
+    });
+    // El deslizador está oculto para lectores de pantalla y fuera del orden de
+    // tabulación; tras usarlo, el foco pasa al campo que sí lleva el valor.
+    rango.addEventListener('pointerup', () => numero.focus());
+    comentario.addEventListener('input', () => {
+      state.respuestas[skill.id] = { ...(state.respuestas[skill.id] ?? {}), comentario: comentario.value };
+      pintar();
+    });
+    comentario.addEventListener('blur', () => { comentarioTocado = true; marcarComentario(); });
+    // Enter en la nota avanza, como en una hoja de cálculo (o dice qué falta).
+    numero.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') mount.querySelector('#wizard-next').click();
+    });
+
+    return {
+      /** Al intentar seguir: muestra lo que falta y lleva el foco al primero. */
+      validar() {
+        comentarioTocado = true;
+        const notaOk = marcarNota(true);
+        const comentarioOk = marcarComentario();
+        if (!notaOk) numero.focus();
+        else if (!comentarioOk) comentario.focus();
+        return notaOk && comentarioOk;
+      },
+    };
   }
 
   /** «Volver a» solo promete un lugar donde ya se estuvo. */
@@ -427,13 +584,16 @@ export function startWizard(config) {
               <tr>
                 <th scope="col">Habilidad</th>
                 <th scope="col">Categoría</th>
-                <th scope="col">Nivel elegido</th>
+                <th scope="col">${modo === 'nivel' ? 'Nivel asignado' : 'Nota'}</th>
                 <th scope="col"><span class="sr-only">Acción</span></th>
               </tr>
             </thead>
             <tbody>
               ${preguntas.map((skill, i) => {
-                const nivel = state.respuestas[skill.id]?.nivel;
+                const r = state.respuestas[skill.id];
+                const ok = respondida(r);
+                const valor = !ok ? (necesitaComentario(r) ? 'Falta el comentario' : 'Sin responder')
+                  : modo === 'nivel' ? NIVEL_LABEL[r.nivel] : String(r.puntaje).replace('.', ',');
                 return `
                 <tr class="table__row">
                   <!-- Encabezado de fila: al recorrer la columna "Nivel elegido",
@@ -442,8 +602,9 @@ export function startWizard(config) {
                   <td class="text-xs text-muted">${esc(CATEGORIA_LABEL[skill.tipo] ?? skill.tipo)}</td>
                   <!-- An unanswered row must not look like an answered one:
                        badge--info is the same neutral blue as a valid level. -->
-                  <td><span class="badge ${nivel ? 'badge--info' : 'badge--warning'}">${
-                    nivel ? esc(NIVEL_LABEL[nivel]) : 'Sin responder'}</span></td>
+                  <td><span class="badge ${ok ? 'badge--info' : 'badge--warning'}">${esc(valor)}</span>${
+                    ok && modo === 'nota' && String(r.comentario ?? '').trim()
+                      ? ` <span class="text-xs text-muted">${icon('message', { size: 14 })}<span class="sr-only">con comentario</span></span>` : ''}</td>
                   <!-- Ir directo a una pregunta. Sin esto, cambiar la tercera de
                        26 exigía pulsar "Atrás" 23 veces, que en una demo es lo
                        mismo que no poder cambiarla. -->
@@ -469,7 +630,7 @@ export function startWizard(config) {
           <strong class="numeric">${respondidas} de ${total}</strong> respondidas
         </span>
         <button type="button" class="btn btn--primary" id="wizard-submit">${
-          config.origenRespuestas === 'enviada' ? 'Reenviar evaluación' : 'Enviar evaluación'}</button>
+          config.textoEnviar ?? (config.origenRespuestas === 'enviada' ? 'Reenviar evaluación' : 'Enviar evaluación')}</button>
       </div>`;
 
     sincronizarScrollables(mount);
@@ -513,7 +674,7 @@ export function startWizard(config) {
     // Defensive: the Next button stays disabled until the current question is
     // answered, so reaching review with gaps should be unreachable. If it ever
     // becomes reachable, say WHICH question rather than just how many.
-    const sinResponder = preguntas.filter((p) => !state.respuestas[p.id]);
+    const sinResponder = preguntas.filter((p) => !respondida(state.respuestas[p.id]));
     if (sinResponder.length) {
       const primera = preguntas.indexOf(sinResponder[0]) + 1;
       toast(sinResponder.length === 1
@@ -529,18 +690,14 @@ export function startWizard(config) {
     otros.forEach((b) => { b.disabled = true; });
 
     try {
-      const guardar = config.guardar
-        ?? (async (payload) => (await import('./api.js')).enviarEvaluacion(payload));
-      const data = await withBusy(button, () => guardar({
-        evaluadoId: evaluado.id,
-        evaluadorNombre: evaluador.nombre,
-        rolEvaluador,
-        tipoEvaluacion,
-        skills: preguntas.map((skill) => ({
-          skill_id: skill.id,
-          puntaje: state.respuestas[skill.id].puntaje,
-        })),
-      }), { label: 'Enviando…' });
+      // Lo que viaja: en modo nivel `{ skillId: nivel }`; en modo nota
+      // `{ skillId: { puntaje, comentario } }`.
+      const respuestas = Object.fromEntries(preguntas.map((skill) => {
+        const r = state.respuestas[skill.id];
+        return [skill.id, modo === 'nivel' ? r.nivel
+          : { puntaje: r.puntaje, comentario: String(r.comentario ?? '').trim() }];
+      }));
+      const data = await withBusy(button, () => config.guardar(respuestas), { label: 'Enviando…' });
 
       clearDraft();
       state.step = 'done';
@@ -552,9 +709,30 @@ export function startWizard(config) {
       // PoC's "Error al enviar" left people wondering if they had lost an hour.
       // El motivo del servidor dice si reintentar sirve («la ronda se cerró» no
       // se arregla reintentando). La sesión vencida ya la atiende la carcasa.
-      if (error?.codigo !== 'sesion') {
+      // «Tus respuestas siguen guardadas» solo donde reintentar tiene sentido:
+      // sin permiso o con la evaluación ya aprobada, guardarlas no sirve de nada.
+      const codigo = error?.codigo;
+      if (codigo === 'aprobada') {
+        // Lo ve sobre todo el par, que no recibe el avance de la evaluación y
+        // no puede saber antes de enviar que el líder ya la aprobó.
+        toast('Esta evaluación ya está aprobada, así que no se puede enviar ni cambiar. '
+          + 'Si hay que corregir algo, la administración puede reabrirla ('
+          + CORREO_AYUDA + '). Puedes descartar lo que tienes en este navegador.', 'error', {
+          accion: {
+            texto: 'Descartar borrador',
+            alHacer: () => {
+              clearDraft();
+              toast('Borrador descartado.', 'success');
+              config.alDescartarBorrador?.();
+            },
+          },
+        });
+      } else if (codigo === 'permiso') {
+        toast(`No se pudo enviar: ${error.message ?? 'no tienes permiso para esta evaluación.'} `
+          + `Si crees que es un error, habla con el equipo de Personas (${CORREO_AYUDA}).`, 'error');
+      } else if (codigo !== 'sesion') {
         toast(
-          error?.codigo === 'ronda'
+          codigo === 'ronda'
             ? 'La ronda se cerró antes de enviar. Tus respuestas quedaron en este navegador; habla con el equipo de Personas (' + CORREO_AYUDA + ').'
             : error?.message
               ? `No se pudo enviar: ${error.message} Tus respuestas siguen guardadas.`
@@ -570,10 +748,10 @@ export function startWizard(config) {
     mount.innerHTML = `
       <div class="card">
         <div class="state">
-          <span class="state__icon" style="color:var(--color-success-text)">
+          <span class="state__icon wizard__hecho-icono">
             ${icon('check', { size: 32 })}
           </span>
-          <p class="state__title">Evaluación enviada</p>
+          <h2 class="state__title">${esc(config.tituloFinal ?? 'Evaluación enviada')}</h2>
           <p class="state__body">
             ${config.mensajeFinal
               ? esc(config.mensajeFinal(registros))
@@ -581,7 +759,7 @@ export function startWizard(config) {
                   rolEvaluador === 'Employee' ? '' : ` sobre ${esc(evaluado.nombre)}`}.
                  Gracias por tomarte el tiempo.`}
           </p>
-          <div class="btn-group" id="wizard-done-actions" style="justify-content:center;margin-top:var(--space-2xs)"></div>
+          <div class="btn-group wizard__hecho-acciones" id="wizard-done-actions"></div>
         </div>
       </div>`;
     focusHeading();

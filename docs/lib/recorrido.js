@@ -30,47 +30,63 @@ const MAX_PASOS = 5;
  */
 const RECORRIDOS = {
   inicio: [
-    { titulo: 'Qué es esta herramienta', texto: 'Sirve para evaluar las habilidades de cada cargo y acordar planes de desarrollo. Arriba, en «Ayuda», están el manual y esta visita, cuando la necesites.' },
-    { sel: '#t-auto', titulo: 'Tu autoevaluación', texto: 'Si aparece esta tarjeta, es lo primero que te toca: calificar tus habilidades. Se guarda sola mientras avanzas.' },
-    { sel: '#t-eq', titulo: 'Tu equipo', texto: 'Si lideras personas, aquí ves a quién te falta evaluar. «Evaluar» abre su formulario.' },
-    { sel: '#t-pares', titulo: 'Te pidieron evaluar', texto: 'Compañeros que te asignaron. Califica solo lo que has visto.' },
-    { sel: '#t-mio', titulo: 'Tu resultado', texto: 'Tu nivel y lo que te falta, cuando ya haya evaluaciones. «Ver Mi desarrollo» abre el detalle.' },
+    { titulo: 'Qué es esta herramienta', texto: 'Sirve para ver en qué nivel está cada persona frente a su cargo, calificar su desempeño y acordar un plan. Arriba, en «Ayuda», están el manual y esta visita, cuando la necesites.' },
+    { sel: '#t-auto', titulo: 'Tu autoevaluación', texto: 'Si aparece esta tarjeta, te toca ponerte una nota de 1 a 5 en cada habilidad. Se guarda sola mientras avanzas.' },
+    { sel: '#t-eq', titulo: 'Tu equipo', texto: 'Si lideras personas, aquí ves en qué paso va cada una: niveles, par, notas o aprobar. El botón de cada fila es lo que te toca.' },
+    { sel: '#t-pares', titulo: 'Te pidieron evaluar', texto: 'Compañeros cuyo líder te eligió como par. Pon solo notas que puedas respaldar con algo que viste.' },
+    { sel: '#t-mio', titulo: 'Tu resultado', texto: 'Tu nivel frente al cargo, desde que tu líder asigna tus niveles. Tus notas aparecen cuando apruebe la evaluación.' },
     { sel: '#t-admin', titulo: 'Administración', texto: 'Lo que falta en la ronda. Cada cifra lleva a donde se corrige.' },
   ],
   'mi-desarrollo': [
-    { sel: '#t-estado', titulo: 'Dónde estás hoy', texto: 'Tu puntaje (de 40 a 100), tu nivel y cuántas habilidades están en el nivel que tu cargo espera.' },
-    { sel: '#t-avisos', titulo: 'Resultado parcial', texto: 'Si falta la evaluación de alguien, el puntaje vale, pero puede cambiar cuando llegue.' },
-    { sel: '#t-prio', titulo: 'Lo que te falta', texto: 'Las habilidades por debajo de lo que tu cargo espera, de la más importante a la menos.' },
-    { sel: '#t-plan', titulo: 'Tu plan', texto: 'Cuando tu líder proponga un plan, lo abres desde aquí.' },
-    { sel: '#t-miradas', titulo: 'Cómo te ven', texto: 'Tu autoevaluación, la de tu líder y la de tus pares, lado a lado. Donde se separan, vale la pena conversarlo.' },
+    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Tu puntaje de nivel (de 40 a 100), tu nivel y cuántas habilidades están en el nivel que tu cargo espera. Sale de los niveles que asigna tu líder.' },
+    { sel: '#t-prio', titulo: 'Brechas', texto: 'Las habilidades por debajo de lo que tu cargo espera, de la más profunda a la más leve.' },
+    { sel: '#t-niveles', titulo: 'Niveles por habilidad', texto: 'El nivel de hoy en cada habilidad y el que pide tu cargo. Tus notas aparecen cuando tu líder apruebe la evaluación.' },
+    { sel: '#t-desempeno', titulo: 'Desempeño', texto: 'Tu nota general de 1 a 5: cómo estás aplicando lo que sabes. Es un resultado aparte del nivel.' },
+    { sel: '#t-plan', titulo: 'Tu plan', texto: 'Tu plan 70/20/10. Desde ahí marcas cómo vas en cada acción.' },
+    { sel: '#t-miradas', titulo: 'Cómo te ven', texto: 'Tus notas, las de tu líder y las de tu par, lado a lado. Donde se separan, vale la pena conversarlo.' },
   ],
   evaluar: [
-    { sel: '.wizard__progress', titulo: 'Tu avance', texto: 'Cuántas preguntas llevas. Se guarda en este navegador mientras avanzas.' },
-    { sel: '.wizard fieldset.choices', titulo: 'Elige por la descripción', texto: 'Cada nivel trae lo que significa. Elige el que mejor describe lo que se hace hoy, no lo que se espera del cargo.' },
-    { sel: '#wizard-next', titulo: 'Siguiente', texto: 'Al final verás todas tus respuestas juntas para revisarlas antes de enviar.' },
+    { sel: '.wizard__progress', titulo: 'Tu avance', texto: 'Cuántas habilidades llevas. Se guarda en este navegador mientras avanzas.' },
+    { sel: '.wizard__referencia', titulo: 'Nivel asignado', texto: 'El nivel que el líder asignó en esta habilidad. Es tu referencia: la nota dice cómo se aplica.' },
+    { sel: '.nota', titulo: 'La nota, de 1 a 5', texto: 'Escribe un número o mueve la barra. Puedes usar un decimal, como 3,7. El 1 es la nota más baja.' },
+    { sel: '.nota__comentario', titulo: 'Comentario', texto: 'Obligatorio si la nota es menor a 3. Un ejemplo concreto ayuda más que un adjetivo.' },
+    { sel: '#wizard-next', titulo: 'Siguiente', texto: 'Al final verás todas tus notas juntas antes de enviar. Nadie ve las notas de los otros hasta que los tres terminan.' },
+  ],
+  nivelar: [
+    { sel: '.wizard__progress', titulo: 'Tu avance', texto: 'Cuántas habilidades llevas. Se guarda en este navegador mientras avanzas.' },
+    { sel: '.wizard fieldset.choices', titulo: 'Elige el nivel de hoy', texto: 'Cada nivel trae lo que significa, y el que pide el cargo está marcado. Elige el que describe lo que la persona hace hoy.' },
+    { sel: '#wizard-next', titulo: 'Siguiente', texto: 'Al final revisas todos los niveles y los guardas. La persona los ve desde ese momento.' },
   ],
   equipo: [
-    { sel: '#t-res', titulo: 'Tu equipo de un vistazo', texto: 'Cuántas evaluaciones te faltan, quién cumple su nivel y quién tiene algo por mejorar.' },
+    { sel: '#t-res', titulo: 'El equipo en conjunto', texto: 'Cuántas evaluaciones aprobaste, quién cumple su nivel y quién tiene brechas.' },
     { sel: '.avisos-plegados', titulo: 'Avisos', texto: 'Qué números todavía son parciales. Ábrelo antes de sacar conclusiones.' },
-    { sel: '#t-per', titulo: 'Persona por persona', texto: 'Primero quien más lejos está de su nivel. El nombre abre su detalle; «Evaluar» abre su formulario.' },
-    { sel: '#t-matriz', titulo: 'Matriz de talento', texto: 'Ubica a cada persona según sus funciones y sus habilidades, con una recomendación por casilla.' },
+    { sel: '#t-per', titulo: 'Persona por persona', texto: 'Primero quien más lejos está de su nivel. La columna «Evaluación» dice en qué paso va y qué te toca. El nombre abre su detalle.' },
+    { sel: '#t-matriz', titulo: 'Matriz de talento', texto: 'Cruza el desempeño en funciones con el de soft y hard skills, con una recomendación por casilla.' },
+    { sel: '#t-dist', titulo: 'Niveles y brechas', texto: 'Cuántas personas hay en cada nivel y qué habilidades tienen más brechas en el equipo.' },
   ],
   persona: [
-    { sel: '.page-header--acciones .btn-group', titulo: 'Qué hacer con esta persona', texto: 'Evaluarla y escribir su plan. Las acciones están arriba para no tener que buscarlas.' },
+    { sel: '#t-proceso', titulo: 'Los pasos de la evaluación', texto: 'Niveles, par, notas, aprobar y plan, en ese orden. El botón resaltado es lo que toca ahora.' },
+    { sel: '[data-reabrir]', titulo: 'Reabrir evaluación', texto: 'Solo para la administración. La evaluación vuelve a ser ciega y la persona deja de ver sus notas hasta que su líder apruebe otra vez.' },
     { sel: '.pager', titulo: 'Siguiente persona', texto: 'Pasa a la anterior o la siguiente de tu equipo sin volver a la lista.' },
-    { sel: '#t-prio', titulo: 'Lo que le falta', texto: 'Lo que está por debajo del nivel que su cargo espera. Es la base del plan.' },
-    { sel: '#t-sim', titulo: 'Simulador', texto: 'Cambia un nivel para ver cómo se movería el resultado. No guarda nada.' },
+    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Su puntaje de nivel y cuántas habilidades están en el nivel que su cargo espera. Sale de los niveles que asigna su líder.' },
+    { sel: '#t-desempeno', titulo: 'Desempeño', texto: 'Su nota general de 1 a 5. Aparece cuando los tres terminaron de calificar.' },
+    { sel: '#t-detalle', titulo: 'Habilidad por habilidad', texto: 'Las notas de los tres. «Comentarios» muestra lo que escribió cada uno: la persona no los ve.' },
   ],
   plan: [
-    { sel: '#t-planes', titulo: 'Planes propuestos', texto: 'Los planes que ya existen. Se pueden imprimir o descargar para la conversación.' },
-    { sel: '#t-form', titulo: 'Escribir el plan', texto: 'El borrador ya trae lo que le falta a la persona. Complétalo con ella: proyecto, mentoría, formación y una meta que se pueda medir.' },
+    { sel: '[id^="t-cat-"]', titulo: 'Una sección por categoría', texto: 'Funciones del rol, soft skills y hard skills. Cada una tiene hasta dos prioridades activas.' },
+    { sel: '.plan-vista__candidatas', titulo: 'Agregar una prioridad', texto: 'Cada habilidad con su nivel, su desempeño y un diagnóstico. Elige qué trabajar mirando el diagnóstico.' },
+    { sel: '.prioridad__sugerencia', titulo: 'Sugerencia', texto: 'Un punto de partida, de solo lectura. La persona no la ve.' },
+    { sel: '.prioridad__accion textarea', titulo: 'Tu propuesta', texto: 'Obligatoria y con tus palabras: no puede ser igual a la sugerencia.' },
+    { sel: '.prioridad__estado select', titulo: 'Estado de cada acción', texto: 'Sin empezar, En curso, Completado o Cancelado. La persona marca cómo va; solo el líder cancela.' },
+    { sel: '.plan-vista__imprimir', titulo: 'Imprimir', texto: 'Para llevar el plan a la conversación, en papel o en PDF.' },
   ],
   organizacion: [
     { sel: '#org-area', titulo: 'Elige un área', texto: 'Todo lo de abajo se recalcula para el área que elijas.' },
     { sel: '#t-org-matriz', titulo: 'Matriz de la organización', texto: 'Cada nombre abre su detalle. Si una casilla tiene muchas personas, la lista completa está en «Ver como tabla».' },
   ],
   admin: [
-    { sel: '.subnav', titulo: 'Secciones de administración', texto: 'Personas, equipos, cargos, catálogo, pares, ronda y auditoría.' },
+    { sel: '.subnav', titulo: 'Secciones de administración', texto: 'Personas, equipos, cargos, catálogo, pares, importar Excel, ronda y auditoría.' },
+    { sel: '.importar__zona', titulo: 'Importar Excel', texto: 'Elige uno o varios Excel ya diligenciados. Se leen en este navegador: los archivos no se suben ni se guardan.' },
     { sel: 'main .table-wrap, main .cargos, main .card', titulo: 'Cada cambio queda registrado', texto: 'Al guardar puedes escribir el motivo. Todo queda en Auditoría: quién, cuándo, antes y después.' },
     { sel: '#btn-ayuda', titulo: 'Del Excel al portal', texto: 'En Ayuda está el manual de administración: dónde quedó cada hoja del Excel.' },
   ],
@@ -82,6 +98,7 @@ export function claveDe(hash) {
   if (h === '#/' || h === '') return 'inicio';
   if (h.startsWith('#/mi-desarrollo')) return 'mi-desarrollo';
   if (h.startsWith('#/autoevaluacion') || h.startsWith('#/evaluar/')) return 'evaluar';
+  if (h.startsWith('#/nivelar/')) return 'nivelar';
   if (h.startsWith('#/equipo')) return 'equipo';
   if (h.startsWith('#/persona/')) return 'persona';
   if (h.startsWith('#/plan/')) return 'plan';

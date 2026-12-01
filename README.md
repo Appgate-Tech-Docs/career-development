@@ -40,7 +40,9 @@ La regla de visibilidad vive en una sola función, `equiposQueLidera` en `servid
 |---|---|
 | `docs/` | El sitio que publica GitHub Pages. `config.js` tiene la URL del flujo. |
 | `servidor/motor.ts` | Toda la lógica del servidor. Se pega tal cual como Office Script. |
-| `excel/CDP-Datos-prueba.xlsx` | El almacenamiento, con 20 personas inventadas en 5 equipos. |
+| `excel/CDP-Datos-prueba.xlsx` | El almacenamiento con el catálogo real del V6 y 20 personas inventadas, cada una en una etapa distinta de la evaluación. |
+| `excel/CDP-Datos-inicial.xlsx` | El punto de partida de producción: catálogo y cargos, sin personas. |
+| `guia/MODELO-V6.md` | Las reglas del modelo: nivelación, notas, evaluación ciega, aprobación y plan 70/20/10. |
 | `herramientas/` | Generador del Excel, servidor local y pruebas. |
 | `guia/INSTALACION.md` | Paso a paso: Excel, script, flujo, Pages y paso a datos reales. |
 | `guia/DESIGN-SYSTEM.md` | El sistema de diseño del front. |

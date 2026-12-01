@@ -40,6 +40,7 @@ const SECCIONES = [
   { href: '#/admin/cargos', label: 'Cargos' },
   { href: '#/admin/catalogo', label: 'Catálogo' },
   { href: '#/admin/pares', label: 'Pares y evaluaciones' },
+  { href: '#/admin/importar', label: 'Importar Excel' },
   { href: '#/admin/ronda', label: 'Ronda y ajustes' },
   { href: '#/admin/auditoria', label: 'Auditoría' },
 ];

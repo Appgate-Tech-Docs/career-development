@@ -78,6 +78,9 @@ const ICON_PATHS = {
   // lee como advertencia y no corresponde en un aviso neutro.
   info:         '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   scale:        '<path d="M12 3v18M5 7h14"/><path d="M5 7l-3 6h6zM19 7l-3 6h6z"/>',
+  message:      '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  search:       '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>',
+  upload:       '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/>',
 };
 
 /* -------------------------------------------------------------------------
@@ -135,6 +138,79 @@ export function estadoTareaHtml({ estado, respondidas = 0 }, total = null) {
   return '<span class="badge badge--warning">Sin empezar</span>';
 }
 
+/* -------------------------------------------------------------------------
+   Números
+
+   Un solo formato para todo el portal: coma decimal («3,4»), como se escribe
+   en español. Antes cada pantalla usaba toFixed() y mostraba «3.4».
+   ------------------------------------------------------------------------- */
+
+/** Número con un decimal y coma decimal. «—» cuando no hay valor. */
+export function fmtNum(valor, decimales = 1) {
+  if (valor === null || valor === undefined || valor === '' || Number.isNaN(Number(valor))) return '—';
+  return Number(valor).toLocaleString('es-CO', {
+    minimumFractionDigits: decimales, maximumFractionDigits: decimales,
+  });
+}
+
+/**
+ * «18 de 18» con solo las cifras en la fuente monoespaciada: con todo el texto
+ * en mono, el «de» se veía como parte de un código.
+ */
+export function deHtml(parte, total) {
+  return `<b class="numeric">${esc(parte)}</b> de <b class="numeric">${esc(total)}</b>`;
+}
+
+/** Quien lidera a la persona solo de forma interina. Mismo texto en todas las pantallas. */
+export const interinoHtml = () => '<span class="badge badge--neutral">Liderazgo interino</span>';
+
+/* -------------------------------------------------------------------------
+   Pasos de la evaluación, mirados por el líder
+
+   Un solo mapa para Inicio y Mi equipo: antes cada pantalla tenía el suyo, con
+   textos distintos para el mismo paso. `paso` viene de pasoDelLider() en
+   almacen.js. `listo` = no hay nada que el líder tenga que hacer ahora.
+   ------------------------------------------------------------------------- */
+
+const rutaPersona = (id) => `#/persona/${id}`;
+
+export const PASOS = {
+  'sin-cargo': { estado: 'Sin cargo', tono: 'neutral', accion: 'Ver', ruta: rutaPersona, listo: true },
+  nivelar: { estado: 'Faltan los niveles', tono: 'warning', accion: 'Asignar niveles', ruta: (id) => `#/nivelar/${id}` },
+  par: { estado: 'Falta elegir el par', tono: 'warning', accion: 'Elegir par', ruta: rutaPersona },
+  calificar: { estado: 'Faltan tus notas', tono: 'warning', accion: 'Calificar', ruta: (id) => `#/evaluar/${id}` },
+  esperando: { estado: 'Esperando la autoevaluación o al par', tono: 'neutral', accion: 'Ver', ruta: rutaPersona, listo: true },
+  aprobar: { estado: 'Lista para aprobar', tono: 'info', accion: 'Revisar y aprobar', ruta: rutaPersona },
+  plan: { estado: 'Falta el plan', tono: 'warning', accion: 'Armar plan', ruta: (id) => `#/plan/${id}` },
+  aprobada: { estado: 'Aprobada', tono: 'success', accion: 'Ver', ruta: rutaPersona, listo: true },
+};
+
+// Con la ronda cerrada nada se puede hacer: una etiqueta ámbar sin acción
+// pedía algo imposible.
+const PASO_RONDA_CERRADA = { estado: 'Ronda cerrada', tono: 'neutral', accion: 'Ver', ruta: rutaPersona, listo: true };
+
+/** La definición que corresponde a un paso, teniendo en cuenta si la ronda está abierta. */
+export function pasoDef(paso, abierta = true) {
+  const d = PASOS[paso] ?? PASOS.aprobada;
+  if (abierta || d.listo) return d;
+  // Aprobada sin plan y la ronda ya cerró: lo que queda es «aprobada».
+  return paso === 'plan' ? PASOS.aprobada : PASO_RONDA_CERRADA;
+}
+
+/** True si el paso pide algo del líder ahora mismo. */
+export const pasoPendiente = (paso, abierta = true) => !pasoDef(paso, abierta).listo;
+
+/**
+ * Etiqueta de estado + enlace a la acción. Devuelve dos elementos hermanos
+ * (la etiqueta y el enlace) para que cada pantalla los ubique en su rejilla.
+ */
+export function pasoTareaHtml({ paso, id, nombre, abierta = true, primaria = false }) {
+  const d = pasoDef(paso, abierta);
+  const clase = d.listo ? 'btn--ghost' : primaria ? 'btn--primary' : 'btn--secondary';
+  return `<span class="badge badge--${d.tono}">${esc(d.estado)}</span>
+    <a class="btn ${clase} btn--sm" href="${esc(d.ruta(id))}">${esc(d.accion)}<span class="sr-only">: ${esc(nombre)}</span></a>`;
+}
+
 /**
  * Total + cumplimiento, siempre juntos.
  *
@@ -142,8 +218,8 @@ export function estadoTareaHtml({ estado, respondidas = 0 }, total = null) {
  * en 70.00 cumplir 3 de 18. El número solo invita a la conclusión contraria, así
  * que este componente no permite mostrar uno sin el otro.
  */
-export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null, vecina = null, evaluadas = null, sinEvaluar = 0 }) {
-  const num = total === null || total === undefined ? '—' : Number(total).toFixed(1);
+export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null, vecina = null, evaluadas = null, sinEvaluar = 0, requerido = null, nivelRequerido = null }) {
+  const num = fmtNum(total);
   const cerca = margen !== null && margen !== undefined && vecina && margen <= 3;
   // «Sin nivel esperado» y «nadie evaluó todavía» se veían igual: al abrir la
   // ronda todo el mundo parecía no tener brechas.
@@ -155,11 +231,14 @@ export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null
       ${num !== '—' ? '<span class="score-total__escala">de 100</span>' : ''}
       ${nivel ? `<span class="badge badge--neutral">${esc(nivel)}</span>` : ''}
     </div>
+    ${requerido !== null && requerido !== undefined
+      ? `<p class="score-total__requerido text-sm">El cargo pide <b class="numeric">${fmtNum(requerido)}</b>${
+          nivelRequerido ? ` (${esc(nivelRequerido)})` : ''}</p>` : ''}
     ${sinDatos
       ? '<p class="score-total__cumple">Todavía no hay evaluaciones en esta ronda: el resultado aparece cuando llegue la primera.</p>'
       : cumplimiento
         ? `<p class="score-total__cumple">
-             <b class="numeric">${cumplimiento.cumple} de ${cumplimiento.total}</b>
+             ${deHtml(cumplimiento.cumple, cumplimiento.total)}
              habilidades en su nivel esperado${sinEvaluar
                ? ` · <span class="texto-aviso">${sinEvaluar} ${sinEvaluar === 1 ? 'sin evaluar' : 'sin evaluar todavía'}</span>` : ''}
            </p>`
@@ -169,7 +248,7 @@ export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null
            ${icon('alert')}
            <span>${Number(margen) < 0.05
              ? `Justo en el borde con ${esc(vecina)}`
-             : `A ${Number(margen).toFixed(1)} ${Number(margen).toFixed(1) === '1.0' ? 'punto' : 'puntos'} de ${esc(vecina)}`}.
+             : `A ${fmtNum(margen)} ${fmtNum(margen) === '1,0' ? 'punto' : 'puntos'} de ${esc(vecina)}`}.
            Un solo cambio de criterio puede moverlo, así que mira el número y no solo el nivel.</span>
          </p>`
       : ''}
@@ -251,7 +330,7 @@ export function scoreLevel(value) {
 export function scoreHtml(value, { label = '' } = {}) {
   const level = scoreLevel(value);
   const filled = level === 'none' ? 0 : Math.round(value);
-  const shown = level === 'none' ? '—' : Number(value).toFixed(1);
+  const shown = level === 'none' ? '—' : fmtNum(value);
 
   const segments = Array.from({ length: SCORE_MAX }, (_, i) =>
     `<span class="score__seg${i < filled ? ' is-on' : ''}"></span>`).join('');

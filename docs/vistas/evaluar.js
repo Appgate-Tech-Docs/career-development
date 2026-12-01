@@ -16,7 +16,7 @@ import { esc, icon, emptyState, toast } from '../lib/ui.js';
 import { startWizard } from '../lib/wizard.js';
 import {
   persona, cargo, skill, rolDeEvaluacion, guardarEvaluacion, pendientes, ronda,
-  respuestasEnviadas,
+  respuestasEnviadas, nivelacionDe, guardarNivelacion, progresoDe, NOTA_CON_COMENTARIO,
 } from '../lib/almacen.js';
 import { ir } from '../lib/ruteo.js';
 
@@ -26,21 +26,21 @@ const ORDEN_TIPO = ['Funcion', 'Hard Skill', 'Soft Skill'];
 const TEXTO_ROL = {
   Employee: {
     titulo: 'Tu autoevaluación',
-    lede: 'Elige el nivel que mejor describe lo que haces hoy. Cada opción trae su '
-        + 'definición: no elijas por la etiqueta, elige por la descripción.',
+    lede: 'Califica de 1 a 5 cómo estás aplicando cada habilidad en tu trabajo. '
+        + 'Nadie ve tus notas hasta que tu líder cierre la evaluación.',
     revision: 'Revisa tu autoevaluación',
   },
   Leader: {
-    titulo: (n) => `Evaluar a ${n}`,
-    lede: 'Como líder directo. Califica lo que has observado, no lo que esperarías '
-        + 'del cargo: el nivel esperado ya está en el modelo y se compara después.',
-    revision: 'Revisa tu evaluación',
+    titulo: (n) => `Calificar a ${n}`,
+    lede: 'Califica de 1 a 5 el desempeño que has observado. No verás las notas de la '
+        + 'persona ni de su par hasta que los tres terminen.',
+    revision: 'Revisa tus notas',
   },
   Peer: {
     titulo: (n) => `Evaluar a ${n} como par`,
-    lede: 'Solo lo que has visto trabajando con esa persona. Si no tienes cómo '
-        + 'juzgar una habilidad, elige el nivel más bajo que puedas sostener.',
-    revision: 'Revisa tu evaluación',
+    lede: 'Califica de 1 a 5 solo lo que has visto trabajando con esa persona. '
+        + 'Tus comentarios solo los verá su líder. La persona verá las notas sin saber quién las puso.',
+    revision: 'Revisa tus notas',
   },
 };
 
@@ -56,6 +56,13 @@ export function preguntasDe(personaId) {
     .map(({ s, nivel_esperado }) => ({ ...s, nivel_esperado })));
 }
 
+/** Enlace de vuelta para las pantallas sin acceso: el perfil de la persona
+ *  también estaría cerrado, así que se vuelve al inicio. */
+function enlaceAlInicio() {
+  return `<a class="task-link volver" href="#/">
+      ${icon('chevronRight', { className: 'rotate-180' })} Volver al inicio</a>`;
+}
+
 export function vistaEvaluar({ sesion, params }) {
   const evaluado = persona(params.id);
   if (!evaluado) return { html: emptyState({ title: 'Esa persona no existe' }) };
@@ -63,12 +70,17 @@ export function vistaEvaluar({ sesion, params }) {
   const rol = rolDeEvaluacion(sesion.persona.id, evaluado.id);
   if (!rol) {
     return {
-      html: emptyState({
-        title: `No te corresponde evaluar a ${evaluado.nombre}`,
-        body: 'Solo evalúas a tus reportes directos y a los pares que te asignaron. '
-            + 'Si crees que falta una asignación, habla con el equipo de Personas (' + CORREO_AYUDA + ').',
-        glyph: 'lock',
-      }),
+      html: `
+        <div class="page-header">
+          ${enlaceAlInicio()}
+          <h1 class="page-header__title">Sin acceso a esta evaluación</h1>
+        </div>
+        ${emptyState({
+          title: `No te corresponde evaluar a ${evaluado.nombre}`,
+          body: 'Solo evalúas a tus reportes directos y a los pares que te asignaron. '
+              + 'Si crees que falta una asignación, habla con el equipo de Personas (' + CORREO_AYUDA + ').',
+          glyph: 'lock',
+        })}`,
     };
   }
 
@@ -76,11 +88,11 @@ export function vistaEvaluar({ sesion, params }) {
   const texto = TEXTO_ROL[rol];
 
   const volver = rol === 'Leader'
-    ? { href: '#/equipo', texto: 'Volver a Mi equipo' }
+    ? { href: `#/persona/${evaluado.id}`, texto: `Volver a ${evaluado.nombre}` }
     : rol === 'Employee' ? { href: '#/mi-desarrollo', texto: 'Volver a Mi desarrollo' }
       : { href: '#/', texto: 'Volver al inicio' };
-  const enlaceVolver = `<a class="task-link volver" href="${volver.href}">
-      ${icon('chevronRight', { className: 'rotate-180' })} ${volver.texto}</a>`;
+  const enlaceVolver = `<a class="task-link volver" href="${esc(volver.href)}">
+      ${icon('chevronRight', { className: 'rotate-180' })} ${esc(volver.texto)}</a>`;
 
   if (!ronda()?.abierta) {
     return {
@@ -92,6 +104,21 @@ export function vistaEvaluar({ sesion, params }) {
         ${emptyState({
           title: 'Ya no se pueden enviar ni cambiar evaluaciones',
           body: 'Si necesitas corregir algo, habla con el equipo de Personas (' + CORREO_AYUDA + ').',
+          glyph: 'lock',
+        })}`,
+    };
+  }
+
+  if (progresoDe(evaluado.id)?.aprobada) {
+    return {
+      html: `
+        <div class="page-header">
+          ${enlaceVolver}
+          <h1 class="page-header__title">Esta evaluación ya está aprobada</h1>
+        </div>
+        ${emptyState({
+          title: 'Ya no se puede cambiar',
+          body: 'Si hay que corregir algo, la administración puede reabrirla (' + CORREO_AYUDA + ').',
           glyph: 'lock',
         })}`,
     };
@@ -131,21 +158,28 @@ export function vistaEvaluar({ sesion, params }) {
         claveRonda: ronda()?.id ?? 'ronda',
         respuestasIniciales: iniciales,
         origenRespuestas: origen,
+        modo: 'nota',
+        notaConComentario: NOTA_CON_COMENTARIO,
+        // El nivel asignado es la referencia de quien califica. El par no lo
+        // recibe del servidor, así que para él no aparece.
+        nivelesAsignados: rol === 'Peer' ? null : nivelacionDe(evaluado.id),
+        // Si la evaluación ya estaba aprobada (el par no lo sabe de antemano) y
+        // se descarta el borrador, no queda nada que hacer en esta pantalla.
+        alDescartarBorrador: () => ir(volver.href),
 
         // El servidor decide el rol por la relación; lo que se manda acá es
         // solo quién es evaluado y qué se respondió.
-        guardar: async ({ evaluadoId, skills }) => {
-          const respuestas = Object.fromEntries(skills.map((s) => [s.skill_id, s.puntaje]));
-          const r = await guardarEvaluacion({ evaluadoId, respuestas });
+        guardar: async (respuestas) => {
+          const r = await guardarEvaluacion({ evaluadoId: evaluado.id, respuestas });
           return { registros_creados: r.guardadas };
         },
 
-        mensajeFinal: (n) => `Se guardaron tus ${n} respuestas. Puedes volver a abrir esta `
-          + 'evaluación y cambiarla mientras la ronda siga abierta.'
-          + (rol === 'Employee' ? ' Tu resultado es parcial hasta que lleguen las de tu líder y tus pares.' : ''),
+        mensajeFinal: (n) => `Se guardaron tus ${n} notas. Puedes volver a abrir esta `
+          + 'evaluación y cambiarla hasta que el líder la apruebe.'
+          + (rol === 'Employee' ? ' Verás tus resultados cuando tu líder la apruebe.' : ''),
 
         onFinish: () => {
-          toast('Evaluación enviada. Los promedios ya se actualizaron.', 'success');
+          toast('Evaluación enviada.', 'success');
           const acciones = w?.doneActions;
           if (!acciones) return;
 
@@ -161,10 +195,7 @@ export function vistaEvaluar({ sesion, params }) {
               <button type="button" class="btn btn--primary" data-siguiente="${esc(siguiente.ruta)}">
                 Siguiente: ${esc(siguiente.titulo)}${siguiente.tipo === tipo && quedan > 1 ? ` (quedan ${quedan})` : ''}
               </button>` : ''}
-            ${rol === 'Employee' ? `
-              <button type="button" class="btn ${siguiente ? 'btn--secondary' : 'btn--primary'}" data-ir="#/mi-desarrollo">
-                Ver mi resultado
-              </button>` : ''}
+
             ${/* Solo el líder puede abrir ese perfil. Ofrecérselo a un par sería
                   mandarlo a una pantalla que le va a negar el acceso, que es peor
                   que no ofrecer nada. */ ''}
@@ -177,6 +208,101 @@ export function vistaEvaluar({ sesion, params }) {
           acciones.querySelectorAll('[data-siguiente],[data-ir]').forEach((b) => {
             b.addEventListener('click', () => ir(b.dataset.siguiente ?? b.dataset.ir));
           });
+        },
+      });
+    },
+  };
+}
+
+/* =========================================================================
+   NIVELAR — el líder asigna el nivel actual de cada habilidad
+   =========================================================================
+   Es el primer paso de la evaluación (guia/MODELO-V6.md). Usa el mismo
+   asistente, en modo nivel: una habilidad a la vez, con la descripción de los
+   cuatro niveles para comparar, y el que pide el cargo marcado.
+   ========================================================================= */
+
+export function vistaNivelar({ sesion, params }) {
+  const evaluado = persona(params.id);
+  if (!evaluado) return { html: emptyState({ title: 'Esa persona no existe' }) };
+  const enlaceVolver = `<a class="task-link volver" href="#/persona/${esc(evaluado.id)}">
+      ${icon('chevronRight', { className: 'rotate-180' })} Volver a ${esc(evaluado.nombre)}</a>`;
+
+  if (rolDeEvaluacion(sesion.persona.id, evaluado.id) !== 'Leader') {
+    return {
+      html: `
+        <div class="page-header">
+          ${enlaceAlInicio()}
+          <h1 class="page-header__title">Sin acceso a estos niveles</h1>
+        </div>
+        ${emptyState({
+          title: `Solo el líder de ${evaluado.nombre} asigna sus niveles`,
+          body: 'Si crees que falta una asignación, habla con el equipo de Personas (' + CORREO_AYUDA + ').',
+          glyph: 'lock',
+        })}`,
+    };
+  }
+  if (!ronda()?.abierta || progresoDe(evaluado.id)?.aprobada) {
+    return {
+      html: `<div class="page-header">${enlaceVolver}
+          <h1 class="page-header__title">Los niveles ya no se pueden cambiar</h1></div>
+        ${emptyState({
+          title: progresoDe(evaluado.id)?.aprobada ? 'La evaluación ya está aprobada' : 'La ronda está cerrada',
+          body: 'Si hay que corregir algo, habla con el equipo de Personas (' + CORREO_AYUDA + ').',
+          glyph: 'lock',
+        })}`,
+    };
+  }
+
+  const preguntas = preguntasDe(evaluado.id);
+  const actuales = nivelacionDe(evaluado.id);
+  const hay = Object.keys(actuales).length > 0;
+  const nombre = evaluado.nombre.split(' ')[0];
+
+  return {
+    html: `
+      <div class="page-header wizard__cabecera">
+        ${enlaceVolver}
+        <h1 class="page-header__title">Niveles de ${esc(evaluado.nombre)}</h1>
+        <p class="page-header__lede">Elige el nivel en el que está hoy en cada habilidad; el que
+          pide el cargo está marcado. Puedes hacerlo con ${esc(nombre)} al lado o hacerlo tú y
+          mostrárselo después.</p>
+        <p class="card__meta">
+          ${esc(cargo(evaluado.cargo_id)?.nombre ?? '')} ·
+          ${preguntas.length} ${preguntas.length === 1 ? 'habilidad' : 'habilidades'} ·
+          Ronda ${esc(ronda()?.nombre ?? '')}
+        </p>
+      </div>
+      <div class="wizard" id="asistente"></div>`,
+
+    montado() {
+      const w = startWizard({
+        mountId: 'asistente',
+        modo: 'nivel',
+        rolEvaluador: 'Leader',
+        evaluador: { id: sesion.persona.id, nombre: sesion.persona.nombre },
+        evaluado,
+        preguntas,
+        reviewTitle: 'Revisa los niveles',
+        claveRonda: ronda()?.id ?? 'ronda',
+        respuestasIniciales: hay ? actuales : null,
+        origenRespuestas: hay ? 'enviada' : null,
+        textoEnviar: hay ? 'Guardar los cambios' : 'Guardar los niveles',
+        tituloFinal: 'Niveles guardados',
+        guardar: async (niveles) => {
+          await guardarNivelacion(evaluado.id, niveles);
+          return { registros_creados: Object.keys(niveles).length };
+        },
+        mensajeFinal: (n) => `${n === 1 ? 'Quedó asignado 1 nivel' : `Quedaron asignados ${n} niveles`}. `
+          + `${nombre} ${n === 1 ? 'lo' : 'los'} puede ver desde ya; las notas de 1 a 5 vienen después.`,
+        onFinish: () => {
+          toast('Niveles guardados.', 'success');
+          const acciones = w?.doneActions;
+          if (!acciones) return;
+          acciones.innerHTML = `
+            <button type="button" class="btn btn--primary" data-ir="#/persona/${esc(evaluado.id)}">Seguir con ${esc(nombre)}</button>
+            <button type="button" class="btn btn--ghost" data-ir="#/">Volver al inicio</button>`;
+          acciones.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => ir(b.dataset.ir)));
         },
       });
     },
