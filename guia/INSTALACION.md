@@ -157,22 +157,51 @@ Qué conviene comprobar:
 
 Las reglas del modelo están en `guia/MODELO-V6.md`. `herramientas/generar_excel.py` documenta, al principio del archivo, cada convención que el script espera.
 
-## 8. Sugerencias con IA (n8n + Bedrock)
+## 8. Sugerencias con IA (n8n + Bedrock), en diferido
 
-El plan 70/20/10 pide sugerencias a un workflow de n8n que usa un modelo de Bedrock. El navegador manda su token a n8n; n8n se lo pasa al flujo con la acción `contextoIA`, y el script solo devuelve el contexto si quien pide es el líder de la persona. El contexto no lleva nombres ni correos.
+Nadie necesita acceso a n8n: el navegador nunca lo llama. Las sugerencias se preparan solas y quedan en el Excel:
+
+- Se piden cuando el líder agrega una prioridad y, al aprobar una evaluación, para las brechas más grandes (`ia_al_aprobar` en Config, 3 por defecto). Cada solicitud es una fila «pendiente» en la tabla `SugerenciasIA`. El script la crea solo la primera vez que corre.
+- De lunes a viernes, de 7:00 a 19:55 (hora de Bogotá), cada 5 minutos, n8n pide al flujo hasta 5 solicitudes pendientes con su contexto (sin nombres ni correos), las pasa por Bedrock y devuelve cada resultado al flujo.
+- El líder ve la sugerencia en el plan sin recargar. Mientras llega, ve una sugerencia por reglas y puede guardar sin esperarla. La persona no ve las sugerencias.
+
+### 8.1 La clave de servicio
+
+n8n entra al flujo con una clave propia, no con la sesión de una persona.
+
+1. Genera una clave larga y cópiala al portapapeles. En PowerShell:
+
+   ```powershell
+   [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36)) | Set-Clipboard
+   ```
+
+2. En el Excel de datos, hoja `Config`, pégala en el valor de `ia_clave`. Si la fila no existe, agrégala con la clave `ia_clave`. El portal nunca la muestra ni deja cambiarla.
+3. En n8n: **Credentials › Add credential › Custom Auth**, con el nombre `CDP - clave de servicio`, y este JSON (con la clave en lugar del texto entre comillas):
+
+   ```json
+   {"body": {"clave": "LA-CLAVE"}}
+   ```
+
+4. Borra la clave del portapapeles copiando cualquier otra cosa. No la guardes en archivos ni la mandes por chat.
+
+Para cambiarla, repite los tres pasos: la vieja deja de servir en cuanto cambia `ia_clave`.
+
+### 8.2 El workflow
 
 1. En n8n: **Workflows › Import from File** con `n8n/cdp-sugerencias.json`. Si cambia la URL del flujo, se regenera con `python herramientas/generar_n8n.py` (la lee de `docs/config.js`).
-2. Abre el nodo **Modelo Bedrock** y confirma la credencial de AWS (viene apuntando a «Bedrock Documentation»).
-3. Activa el workflow y copia la **Production URL** del nodo Webhook.
-4. En el Excel de datos, hoja `Config`, pon esa URL en `ia_url`. Solo la reciben quienes arman planes; no queda en el código publicado. `ia_max_hora` limita cuántas sugerencias pide cada líder por hora.
+2. En los nodos **Pedir pendientes** y **Guardar en el Excel**, elige la credencial `CDP - clave de servicio`.
+3. En el nodo **Modelo Bedrock**, confirma la credencial de AWS («Bedrock Documentation»).
+4. Activa el workflow. Para probarlo sin esperar, pide una sugerencia desde un plan y usa **Execute workflow** en n8n.
 
-Si `ia_url` está vacío, el plan sigue funcionando con sugerencias armadas por reglas.
+Sin `ia_clave`, el plan sigue funcionando con sugerencias armadas por reglas. La fila `ia_url` de Config ya no se usa y se puede borrar.
 
 ## Límites a conocer
 
 - **Ejecuciones de Office Scripts.** Según la documentación de Microsoft, Power Automate permite 1.600 ejecuciones al día por usuario dueño del flujo.
   - Cada persona gasta unas cuatro al entrar y hacer su evaluación: pedir código, verificarlo, cargar y enviar.
   - Cada cambio de administración gasta dos: guardar y recargar.
+  - n8n gasta una en cada vuelta (144 al día hábil, cada 5 minutos en horario laboral) y una más por cada sugerencia que guarda.
+  - Un plan abierto con sugerencias en preparación pregunta una vez por minuto, hasta 15 veces.
   - Si se llega al límite, una opción es repartir el tráfico en dos flujos con dueños distintos.
 - **Tiempo de respuesta.** Cada petición tarda entre 2 y 10 segundos, según el tamaño del libro. Si Excel está ocupado con otra ejecución, la acción reintenta sola; si aun así falla, el front muestra el error de la Respuesta de error y la persona puede reintentar.
 - **Tamaño.** Cada petición lee las tablas completas. Con miles de evaluaciones por ronda conviene archivar las rondas cerradas en otro libro.

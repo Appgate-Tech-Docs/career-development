@@ -1,19 +1,25 @@
 """
-Genera n8n/cdp-sugerencias.json: el workflow de n8n que sugiere acciones del
-plan 70/20/10 con un modelo de Bedrock.
+Genera n8n/cdp-sugerencias.json: el workflow de n8n que prepara, en diferido,
+las sugerencias del plan 70/20/10 con un modelo de Bedrock.
 
 Uso:
     python herramientas/generar_n8n.py
 
-Recorrido de una petición:
-    navegador ──(token, persona, habilidad)──► webhook de n8n
-    n8n ──(accion: contextoIA, token)──► flujo de Power Automate ──► motor.ts
-        motor.ts valida que quien pide sea el líder de la persona y devuelve
-        el contexto, sin nombres ni correos.
-    n8n ──► Bedrock ──► { sugerencia70, sugerencia20, cursos } ──► navegador
+Nadie entra a n8n ni lo llama desde el navegador. El workflow trabaja solo:
 
-La URL del flujo se lee de docs/config.js (ya es pública: sirve para llamar
-al flujo, no para leer datos). La credencial de Bedrock se elige al importar.
+    cada 5 minutos ──(ia.pendientes + clave)──► flujo de Power Automate ──► motor.ts
+        motor.ts entrega hasta 5 solicitudes pendientes con su contexto, sin
+        nombres ni correos, y las marca «procesando».
+    por cada una ──► Bedrock ──► { sugerencia70, sugerencia20, cursos }
+    ──(ia.guardar + clave)──► flujo ──► motor.ts la deja «lista» en el Excel.
+
+El portal la lee de ahí: el líder la ve en el plan sin hablar con n8n.
+
+La clave de servicio va en una credencial de n8n del tipo «Custom Auth»
+(CREDENCIAL_CLAVE) con este JSON, y la misma clave en la hoja Config
+(ia_clave):  {"body": {"clave": "<la clave>"}}
+La URL del flujo se lee de docs/config.js (ya es pública: sirve para llamar al
+flujo, no para leer datos).
 """
 
 import json
@@ -23,21 +29,24 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 SALIDA = RAIZ / "n8n" / "cdp-sugerencias.json"
-ORIGENES = "https://appgate-tech-docs.github.io,http://localhost:8130"
 MODELO = "global.anthropic.claude-opus-4-8"
 CREDENCIAL_BEDROCK = {"id": "t0ah1nVeiHYhejm7", "name": "Bedrock Documentation"}
+CREDENCIAL_CLAVE = {"name": "CDP - clave de servicio"}
+CADA_MINUTOS = 5
+# Solo en horario laboral: cada vuelta gasta una ejecución de Office Scripts
+# (Power Automate permite 1.600 al día). Así son 144 al día, de lunes a viernes.
+HORARIO = f"*/{CADA_MINUTOS} 7-19 * * 1-5"
+ZONA = "America/Bogota"
+POR_VUELTA = 5   # solicitudes por ejecución: 5 × ~30 s cabe holgado en 5 minutos
 
 api = re.search(r"API_URL = '([^']+)'", (RAIZ / "docs" / "config.js").read_text(encoding="utf-8")).group(1)
 
-LEER = r"""
-// El navegador manda text/plain para evitar la consulta previa de CORS.
-let b = $json.body ?? {};
-if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }
-const token = String(b.token ?? '');
-const personaId = String(b.personaId ?? '');
-const skillId = String(b.skillId ?? '');
-const valido = /^[0-9a-f]{32,64}$/.test(token) && /^[\w.-]{1,120}$/.test(personaId) && /^[\w.-]{1,160}$/.test(skillId);
-return [{ json: { valido, peticion: JSON.stringify({ accion: 'contextoIA', token, datos: { personaId, skillId } }) } }];
+SEPARAR = r"""
+// El flujo responde { ok, pendientes: [{ id, contexto }] }. Sin pendientes no
+// sale ningún ítem y la ejecución termina acá, sin llamar al modelo.
+const r = $json;
+if (!r.ok) throw new Error('El flujo no entregó las pendientes: ' + JSON.stringify(r.error ?? r));
+return (r.pendientes ?? []).map((p) => ({ json: { id: p.id, contexto: p.contexto } }));
 """.strip()
 
 SISTEMA = """Eres especialista en desarrollo de talento y en el modelo 70/20/10. Recibes el contexto de UNA habilidad de UNA persona de AppGate, sin datos personales, y propones acciones para su plan de desarrollo.
@@ -62,20 +71,29 @@ Responde SOLO con JSON válido, sin texto antes ni después, en español claro y
 - cursos (formación, 10 %): de 3 a 5 temas de cursos que existan en LinkedIn Learning. "titulo" es el tema en español; "busqueda" son 2 a 5 palabras en inglés para buscarlo en LinkedIn Learning. No inventes URLs.
 Nunca menciones nombres, correos ni datos personales."""
 
-PARSEAR = r"""
-const crudo = String($json.output ?? $json.text ?? '');
-const m = crudo.match(/\{[\s\S]*\}/);
-let r = {};
-try { r = JSON.parse(m ? m[0] : crudo); } catch { r = {}; }
+ARMAR = r"""
+// Una salida por solicitud, en el mismo orden. Si el modelo falló o no
+// devolvió JSON útil, se avisa el error y el motor la reintenta (hasta 3 veces).
+const pedidas = $('Separar pendientes').all();
 const txt = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-const cursos = (Array.isArray(r.cursos) ? r.cursos : []).slice(0, 5)
-  .map((c) => ({ titulo: txt(c?.titulo, 200), busqueda: txt(c?.busqueda, 80) }))
-  .filter((c) => c.titulo);
-const s70 = txt(r.sugerencia70, 1200);
-const s20 = txt(r.sugerencia20, 800);
-return [{ json: s70 && s20
-  ? { ok: true, sugerencia70: s70, sugerencia20: s20, cursos }
-  : { ok: false, error: { codigo: 'ia', mensaje: 'La IA no devolvió una sugerencia válida. Intenta de nuevo.' } } }];
+return $input.all().map((it, i) => {
+  const id = pedidas[i].json.id;
+  if (it.json.error) {
+    return { json: { accion: 'ia.guardar', datos: { id, error: txt(it.json.error.message ?? it.json.error, 400) } } };
+  }
+  const crudo = String(it.json.output ?? it.json.text ?? '');
+  const m = crudo.match(/\{[\s\S]*\}/);
+  let r = {};
+  try { r = JSON.parse(m ? m[0] : crudo); } catch { r = {}; }
+  const cursos = (Array.isArray(r.cursos) ? r.cursos : []).slice(0, 5)
+    .map((c) => ({ titulo: txt(c?.titulo, 200), busqueda: txt(c?.busqueda, 80) }))
+    .filter((c) => c.titulo);
+  const s70 = txt(r.sugerencia70, 1200);
+  const s20 = txt(r.sugerencia20, 800);
+  return { json: { accion: 'ia.guardar', datos: s70 && s20
+    ? { id, sugerencia70: s70, sugerencia20: s20, cursos }
+    : { id, error: 'La IA no devolvió una sugerencia válida.' } } };
+});
 """.strip()
 
 
@@ -84,63 +102,50 @@ def nodo(nombre, tipo, version, x, y, parametros, **extra):
             "name": nombre, "type": tipo, "typeVersion": version, "position": [x, y], **extra}
 
 
-cors = {"responseHeaders": {"entries": [{"name": "Cache-Control", "value": "no-store"}]}}
+def al_flujo(cuerpo):
+    """POST al flujo con la clave de servicio, que agrega la credencial Custom Auth al cuerpo."""
+    return {
+        "method": "POST", "url": api,
+        "authentication": "genericCredentialType", "genericAuthType": "httpCustomAuth",
+        "sendBody": True, "specifyBody": "json", "jsonBody": cuerpo,
+        "options": {"timeout": 120000, "response": {"response": {"responseFormat": "json"}}},
+    }
+
+
 nodos = [
-    nodo("Webhook", "n8n-nodes-base.webhook", 2, 0, 300, {
-        "httpMethod": "POST", "path": "cdp-sugerencias", "responseMode": "responseNode",
-        "options": {"allowedOrigins": ORIGENES},
-    }, webhookId=str(uuid.uuid5(uuid.NAMESPACE_URL, "cdp-sugerencias"))),
-    nodo("Leer petición", "n8n-nodes-base.code", 2, 220, 300, {"jsCode": LEER}),
-    nodo("¿Petición válida?", "n8n-nodes-base.if", 2, 440, 300, {
-        "conditions": {"options": {"caseSensitive": True, "typeValidation": "loose"}, "combinator": "and",
-                       "conditions": [{"id": "v", "leftValue": "={{ $json.valido }}", "rightValue": True,
-                                       "operator": {"type": "boolean", "operation": "true", "singleValue": True}}]},
+    nodo(f"Cada {CADA_MINUTOS} minutos, horario laboral", "n8n-nodes-base.scheduleTrigger", 1.2, 0, 300, {
+        "rule": {"interval": [{"field": "cronExpression", "expression": HORARIO}]},
     }),
-    nodo("Validar sesión y traer contexto", "n8n-nodes-base.httpRequest", 4.2, 660, 200, {
-        "method": "POST", "url": api, "sendBody": True, "contentType": "raw", "rawContentType": "text/plain",
-        "body": "={{ $json.peticion }}", "options": {"timeout": 60000, "response": {"response": {"responseFormat": "json"}}},
-    }),
-    nodo("¿Puede pedirla?", "n8n-nodes-base.if", 2, 880, 200, {
-        "conditions": {"options": {"caseSensitive": True, "typeValidation": "loose"}, "combinator": "and",
-                       "conditions": [{"id": "ok", "leftValue": "={{ $json.ok }}", "rightValue": True,
-                                       "operator": {"type": "boolean", "operation": "true", "singleValue": True}}]},
-    }),
-    nodo("Sugerir", "@n8n/n8n-nodes-langchain.agent", 1.7, 1100, 100, {
+    nodo("Pedir pendientes", "n8n-nodes-base.httpRequest", 4.2, 220, 300,
+         al_flujo(f"={{{{ JSON.stringify({{ accion: 'ia.pendientes', datos: {{ max: {POR_VUELTA} }} }}) }}}}"),
+         credentials={"httpCustomAuth": CREDENCIAL_CLAVE}),
+    nodo("Separar pendientes", "n8n-nodes-base.code", 2, 440, 300, {"jsCode": SEPARAR}),
+    nodo("Sugerir", "@n8n/n8n-nodes-langchain.agent", 1.7, 660, 300, {
         "promptType": "define",
         "text": "=Contexto de la habilidad (JSON):\n{{ JSON.stringify($json.contexto) }}",
         "options": {"systemMessage": SISTEMA},
-    }),
+    }, onError="continueRegularOutput"),
     # Sin temperature: Bedrock la rechaza para este modelo («`temperature` is
-    # deprecated for this model»). Igual que el nodo que quedó en producción.
-    nodo("Modelo Bedrock", "@n8n/n8n-nodes-langchain.lmChatAwsBedrock", 1.2, 1100, 320, {
+    # deprecated for this model»).
+    nodo("Modelo Bedrock", "@n8n/n8n-nodes-langchain.lmChatAwsBedrock", 1.2, 660, 520, {
         "model": MODELO, "options": {},
     }, credentials={"aws": CREDENCIAL_BEDROCK}),
-    nodo("Leer respuesta", "n8n-nodes-base.code", 2, 1320, 100, {"jsCode": PARSEAR}),
-    nodo("Responder", "n8n-nodes-base.respondToWebhook", 1.1, 1540, 100, {
-        "respondWith": "json", "responseBody": "={{ $json }}", "options": cors}),
-    nodo("Responder sin permiso", "n8n-nodes-base.respondToWebhook", 1.1, 1100, 520, {
-        "respondWith": "json",
-        "responseBody": "={{ { ok: false, error: $json.error ?? { codigo: 'permiso', mensaje: 'No se pudo validar la sesión.' } } }}",
-        "options": cors}),
-    nodo("Responder petición inválida", "n8n-nodes-base.respondToWebhook", 1.1, 660, 460, {
-        "respondWith": "json",
-        "responseBody": "={{ { ok: false, error: { codigo: 'peticion', mensaje: 'La petición no tiene el formato esperado.' } } }}",
-        "options": {**cors, "responseCode": 400}}),
+    nodo("Armar resultado", "n8n-nodes-base.code", 2, 880, 300, {"jsCode": ARMAR}),
+    nodo("Guardar en el Excel", "n8n-nodes-base.httpRequest", 4.2, 1100, 300,
+         al_flujo("={{ JSON.stringify($json) }}"),
+         credentials={"httpCustomAuth": CREDENCIAL_CLAVE}),
 ]
+inicio = nodos[0]["name"]
 conexiones = {
-    "Webhook": {"main": [[{"node": "Leer petición", "type": "main", "index": 0}]]},
-    "Leer petición": {"main": [[{"node": "¿Petición válida?", "type": "main", "index": 0}]]},
-    "¿Petición válida?": {"main": [[{"node": "Validar sesión y traer contexto", "type": "main", "index": 0}],
-                                   [{"node": "Responder petición inválida", "type": "main", "index": 0}]]},
-    "Validar sesión y traer contexto": {"main": [[{"node": "¿Puede pedirla?", "type": "main", "index": 0}]]},
-    "¿Puede pedirla?": {"main": [[{"node": "Sugerir", "type": "main", "index": 0}],
-                                 [{"node": "Responder sin permiso", "type": "main", "index": 0}]]},
-    "Sugerir": {"main": [[{"node": "Leer respuesta", "type": "main", "index": 0}]]},
-    "Leer respuesta": {"main": [[{"node": "Responder", "type": "main", "index": 0}]]},
+    inicio: {"main": [[{"node": "Pedir pendientes", "type": "main", "index": 0}]]},
+    "Pedir pendientes": {"main": [[{"node": "Separar pendientes", "type": "main", "index": 0}]]},
+    "Separar pendientes": {"main": [[{"node": "Sugerir", "type": "main", "index": 0}]]},
+    "Sugerir": {"main": [[{"node": "Armar resultado", "type": "main", "index": 0}]]},
+    "Armar resultado": {"main": [[{"node": "Guardar en el Excel", "type": "main", "index": 0}]]},
     "Modelo Bedrock": {"ai_languageModel": [[{"node": "Sugerir", "type": "ai_languageModel", "index": 0}]]},
 }
 flujo = {"name": "CDP - Sugerencias del plan 70/20/10", "nodes": nodos, "connections": conexiones,
-         "settings": {"executionOrder": "v1"}, "active": False}
+         "settings": {"executionOrder": "v1", "timezone": ZONA}, "active": False}
 SALIDA.parent.mkdir(exist_ok=True)
 SALIDA.write_text(json.dumps(flujo, ensure_ascii=False, indent=2), encoding="utf-8")
 print(SALIDA.relative_to(RAIZ))

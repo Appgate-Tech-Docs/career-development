@@ -500,17 +500,117 @@ test('importar un Excel: niveles, notas, par, plan y aprobación; reimportar ree
 
 /* ------------------------------------------------------------- IA (n8n) */
 
-test('contexto para la IA: solo el líder, sin nombres, y deja auditoría', () => {
+/** Pone la clave de servicio en Config, como se hace a mano en el Excel. */
+const CLAVE_IA = 'k'.repeat(40);
+function ponerClaveIA(valor) {
+  const t = tablas.Config;
+  const [ic, iv] = [t.columnas.indexOf('clave'), t.columnas.indexOf('valor')];
+  const fila = t.valores.find((f) => f[ic] === 'ia_clave');
+  if (fila) fila[iv] = valor; else t.valores.push(t.columnas.map((c) => (c === 'clave' ? 'ia_clave' : c === 'valor' ? valor : '')));
+}
+const servicio = (accion, datos = {}, clave = CLAVE_IA) => llamar({ accion, clave, datos }).respuesta;
+
+test('IA en diferido: el líder pide, n8n procesa con su clave y solo el líder ve el resultado', () => {
+  ponerClaveIA('');
   const rocio = entrarComo('rocio.tamayo@example.com');
-  const d = r('inicio', {}, rocio);
-  const [sid] = skillsDe(d, 'lorena-cespedes');
-  const c = r('contextoIA', { personaId: 'lorena-cespedes', skillId: sid }, rocio);
-  assert.equal(c.ok, true, JSON.stringify(c));
-  assert.ok(c.contexto.habilidad.nombre && c.contexto.nivel_requerido);
-  assert.ok(c.contexto.notas.Peer !== null);
-  assert.ok(!JSON.stringify(c).includes('Céspedes') && !JSON.stringify(c).includes('@'), 'sin nombres ni correos');
-  assert.equal(r('contextoIA', { personaId: 'ivan-restrepo', skillId: skillsDe(d, 'ivan-restrepo')[0] }, rocio).error.codigo, 'incompleta');
+  const [sid] = skillsDe(r('inicio', {}, rocio), 'lorena-cespedes');
+  assert.equal(r('pedirSugerenciaIA', { personaId: 'lorena-cespedes', skillId: sid }, rocio).error.codigo, 'ia', 'sin clave no hay IA');
+  assert.equal(servicio('ia.pendientes').error.codigo, 'permiso');
+
+  ponerClaveIA(CLAVE_IA);
+  let d = r('inicio', {}, rocio);
+  assert.equal(d.ia_activa, true);
+  assert.equal(d.ia_url, undefined, 'el navegador ya no recibe la dirección de n8n');
+
+  // El líder pide: queda pendiente; pedirla otra vez no duplica.
+  const a = r('pedirSugerenciaIA', { personaId: 'lorena-cespedes', skillId: sid }, rocio);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.sugerencia.estado, 'pendiente');
+  r('pedirSugerenciaIA', { personaId: 'lorena-cespedes', skillId: sid }, rocio);
+  assert.equal(tablas.SugerenciasIA.valores.filter((f) => f[0]).length, 1);
+
+  // Otros no pueden pedir ni consultar.
   const lorena = entrarComo('lorena.cespedes@example.com');
-  assert.equal(r('contextoIA', { personaId: 'lorena-cespedes', skillId: sid }, lorena).error.codigo, 'permiso');
-  assert.equal(r('contextoIA', {}, 'x'.repeat(48)).error.codigo, 'sesion');
+  assert.equal(r('pedirSugerenciaIA', { personaId: 'lorena-cespedes', skillId: sid }, lorena).error.codigo, 'permiso');
+  assert.equal(r('sugerenciasIA', { personaId: 'lorena-cespedes' }, lorena).error.codigo, 'permiso');
+  assert.equal(r('pedirSugerenciaIA', { personaId: 'ivan-restrepo', skillId: skillsDe(d, 'ivan-restrepo')[0] }, rocio).error.codigo, 'incompleta');
+
+  // n8n: clave equivocada, no; con la buena recibe el contexto sin nombres ni correos.
+  assert.equal(servicio('ia.pendientes', {}, 'x'.repeat(40)).error.codigo, 'permiso');
+  assert.equal(llamar({ accion: 'ia.pendientes', token: 'x'.repeat(48), datos: {} }).respuesta.error.codigo, 'permiso', 'una sesión no sirve de clave');
+  const p = servicio('ia.pendientes', { max: 5 });
+  assert.equal(p.ok, true, JSON.stringify(p));
+  assert.equal(p.pendientes.length, 1);
+  const { id, contexto } = p.pendientes[0];
+  assert.ok(contexto.habilidad.nombre && contexto.nivel_requerido && contexto.notas.Peer !== null);
+  assert.ok(!JSON.stringify(p).includes('Céspedes') && !JSON.stringify(p).includes('@'), 'sin nombres ni correos');
+  assert.equal(servicio('ia.pendientes').pendientes.length, 0, 'lo que está procesando no se entrega dos veces');
+  assert.equal(r('sugerenciasIA', { personaId: 'lorena-cespedes' }, rocio).sugerencias[0].estado, 'procesando');
+
+  // Una respuesta vacía se reintenta; una buena queda lista.
+  assert.equal(servicio('ia.guardar', { id, error: 'Bedrock no respondió' }).estado, 'pendiente');
+  const id2 = servicio('ia.pendientes').pendientes[0].id;
+  assert.equal(servicio('ia.guardar', {
+    id: id2, sugerencia70: 'Coordinar casos cruzados.', sugerencia20: 'Mentoría quincenal.',
+    cursos: [{ titulo: 'Colaboración', busqueda: 'collaboration' }, { titulo: '' }],
+  }).estado, 'lista');
+  assert.equal(servicio('ia.guardar', { id: id2, sugerencia70: 'Tarde', sugerencia20: 'Tarde' }).ignorada, true, 'una respuesta tardía no pisa');
+
+  d = r('inicio', {}, rocio);
+  const s = d.sugerencias_ia.find((x) => x.persona_id === 'lorena-cespedes' && x.skill_id === sid);
+  assert.equal(s.estado, 'lista');
+  assert.equal(s.sugerencia70, 'Coordinar casos cruzados.');
+  assert.deepEqual(s.cursos, [{ titulo: 'Colaboración', busqueda: 'collaboration' }]);
+
+  // La persona no las ve, ni con la evaluación aprobada.
+  assert.equal(r('aprobarEvaluacion', { personaId: 'lorena-cespedes' }, rocio).ok, true);
+  const propia = r('inicio', {}, lorena);
+  assert.equal(propia.sugerencias_ia, undefined);
+  assert.ok(!JSON.stringify(propia).includes('Coordinar casos cruzados'));
+
+  // «Pedir otra»: vuelve a pendiente y conserva la anterior a la vista mientras tanto.
+  const admin = entrarComo('fabian.otero@example.com');
+  r('admin.reabrirEvaluacion', { personaId: 'lorena-cespedes', motivo: 'prueba IA' }, admin);
+  const otra = r('pedirSugerenciaIA', { personaId: 'lorena-cespedes', skillId: sid, otra: true }, rocio);
+  assert.equal(otra.sugerencia.estado, 'pendiente');
+  assert.equal(otra.sugerencia.sugerencia70, 'Coordinar casos cruzados.');
+  servicio('ia.guardar', { id: servicio('ia.pendientes').pendientes[0].id, sugerencia70: 'Otra 70', sugerencia20: 'Otra 20' });
+
+  // La clave no viaja al navegador ni se cambia desde el portal.
+  const cfg = r('inicio', {}, admin).administracion.config.find((c) => c.clave === 'ia_clave');
+  assert.equal(cfg.valor, '(configurada)');
+  assert.ok(!JSON.stringify(r('inicio', {}, admin)).includes(CLAVE_IA));
+  assert.equal(r('admin.actualizar', { entidad: 'config', id: 'ia_clave', cambios: { valor: 'z'.repeat(40) } }, admin).error.codigo, 'permiso');
+});
+
+test('IA al aprobar: se piden solas las brechas más grandes, sin repetir', () => {
+  ponerClaveIA(CLAVE_IA);
+  const admin = entrarComo('fabian.otero@example.com');
+  const d = r('inicio', {}, admin);
+  const skills = skillsDe(d, 'claudia-ferrer');
+  const bajas = skills.slice(0, 4);
+  const notasLider = Object.fromEntries(skills.map((s) => [s, bajas.includes(s) ? 2 : 4.5]));
+  r('admin.reabrirEvaluacion', { personaId: 'claudia-ferrer', motivo: 'prueba IA' }, admin);
+  const a = r('admin.importar', {
+    personaId: 'claudia-ferrer', archivo: 'IA.xlsx', parId: 'ximena-robledo', aprobar: true,
+    niveles: todas(skills, 'Expert'),
+    notas: { Employee: notasLider, Leader: notasLider, Peer: notasLider },
+  }, admin);
+  assert.equal(a.ok, true, JSON.stringify(a));
+  const pedidas = r('inicio', {}, admin).sugerencias_ia.filter((x) => x.persona_id === 'claudia-ferrer');
+  assert.equal(pedidas.length, 3, 'ia_al_aprobar = 3');
+  assert.ok(pedidas.every((x) => bajas.includes(x.skill_id) && x.estado === 'pendiente'), 'las de desempeño bajo primero');
+  // Que n8n las vacíe, para no dejar la cola sucia para otras pruebas.
+  for (const x of servicio('ia.pendientes', { max: 10 }).pendientes) servicio('ia.guardar', { id: x.id, sugerencia70: 'a', sugerencia20: 'b' });
+});
+
+test('main crea la tabla SugerenciasIA si el libro no la tiene', () => {
+  const main = cargarMain();
+  const sin = { ...tablas };
+  delete sin.SugerenciasIA;
+  const libro = libroSimulado(sin);
+  const s = JSON.parse(main(libro, JSON.stringify({ accion: 'ia.pendientes', clave: CLAVE_IA, datos: {} }), entropia()));
+  assert.equal(s.respuesta.ok, true, JSON.stringify(s.respuesta));
+  assert.ok(sin.SugerenciasIA, 'no creó la tabla');
+  assert.equal(sin.SugerenciasIA.columnas[0], 'id');
 });

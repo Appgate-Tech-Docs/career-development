@@ -99,7 +99,8 @@ function adoptar(r) {
     equipos: r.equipos ?? [],
     prioridades: r.prioridades ?? [],
     candidatos_par: r.candidatos_par ?? [],
-    ia_url: r.ia_url ?? null,
+    ia_activa: Boolean(r.ia_activa),
+    sugerenciasIA: new Map((r.sugerencias_ia ?? []).map((x) => [`${x.persona_id}|${x.skill_id}`, x])),
     progreso: r.progreso ?? {},
     nivelacion: new Map(),
     areas_con_cargos: r.areas_con_cargos ?? [],
@@ -172,35 +173,38 @@ export const progresoDe = (id) => datos?.progreso?.[id] ?? null;
 /** Personas que quien lidera puede elegir como par: id, nombre y área. */
 export const candidatosPar = () => datos?.candidatos_par ?? [];
 
-/** Dirección de n8n para las sugerencias con IA, o null si no está configurada (hoja Config, ia_url). */
-export const iaUrl = () => datos?.ia_url ?? null;
+/* --- Sugerencias de la IA ---------------------------------------------------
+   Las genera n8n en diferido y quedan en el libro (guia/MODELO-V6.md): el
+   navegador nunca habla con n8n. Pedir una solo deja la solicitud en cola; el
+   resultado llega en unos minutos con `inicio` o con `actualizarSugerenciasIA`.
+   Solo llegan a quien lidera a la persona y a la administración.
+   ------------------------------------------------------------------------- */
+
+const claveIA = (personaId, skillId) => `${personaId}|${skillId}`;
+
+/** ¿Hay clave de servicio de n8n en Config? Sin ella, las sugerencias salen por reglas. */
+export const iaActiva = () => Boolean(datos?.ia_activa);
 
 /**
- * Pide a la IA (n8n + Bedrock) las sugerencias de una habilidad del plan.
- * n8n no confía en el navegador: reenvía el token al flujo, y el script
- * decide si quien pide es el líder de la persona. Devuelve
- * { sugerencia70, sugerencia20, cursos: [{ titulo, busqueda }] }.
+ * La sugerencia de la IA para una habilidad, o null si nunca se pidió:
+ * `{ estado: 'pendiente'|'procesando'|'lista'|'error', sugerencia70, sugerencia20, cursos, error }`.
  */
-export async function pedirSugerencia(personaId, skillId) {
-  const url = iaUrl();
-  if (!url) throw Object.assign(new Error('La IA no está configurada.'), { codigo: 'ia' });
-  let r;
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      // text/plain: sin la consulta previa de CORS, como el resto de la API.
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ token: tokenGuardado(), personaId, skillId }),
-      signal: AbortSignal.timeout(90000),
-    });
-    r = await res.json();
-  } catch (e) {
-    throw Object.assign(new Error(e?.name === 'TimeoutError'
-      ? 'La IA tardó demasiado en responder. Intenta de nuevo.'
-      : 'No se pudo hablar con la IA. Revisa la conexión e intenta de nuevo.'), { codigo: 'ia' });
-  }
-  if (!r?.ok) throw Object.assign(new Error(r?.error?.mensaje ?? 'La IA no pudo sugerir nada esta vez.'), { codigo: r?.error?.codigo ?? 'ia' });
-  return r;
+export const sugerenciaIA = (personaId, skillId) => datos?.sugerenciasIA.get(claveIA(personaId, skillId)) ?? null;
+
+export const iaEnCurso = (s) => s?.estado === 'pendiente' || s?.estado === 'procesando';
+
+/** Deja pedida la sugerencia. Con `otra`, vuelve a pedir una que ya estaba lista o falló. */
+export async function pedirSugerenciaIA(personaId, skillId, { otra = false } = {}) {
+  const r = await llamar('pedirSugerenciaIA', { personaId, skillId, otra });
+  datos.sugerenciasIA.set(claveIA(personaId, skillId), r.sugerencia);
+  return r.sugerencia;
+}
+
+/** Trae el estado de las sugerencias de una persona, sin recargar todo. */
+export async function actualizarSugerenciasIA(personaId) {
+  const r = await llamar('sugerenciasIA', { personaId });
+  for (const s of r.sugerencias ?? []) datos?.sugerenciasIA.set(claveIA(s.persona_id, s.skill_id), s);
+  return r.sugerencias ?? [];
 }
 
 /* -------------------------------------------------------------------------

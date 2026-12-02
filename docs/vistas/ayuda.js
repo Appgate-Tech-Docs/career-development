@@ -215,6 +215,7 @@ const TAREAS = [
       'En el detalle de la persona, paso <b>5. Plan 70/20/10</b>, elige <b>Armar el plan</b>. Se puede cuando los tres terminaron de calificar.',
       'En cada categoría, abre <b>Agregar una prioridad</b>. Ves cada habilidad con su nivel, su desempeño y un diagnóstico. Puedes tener hasta dos prioridades activas por categoría.',
       'En 70 % y 20 % lees la sugerencia y escribes tu propuesta: es obligatoria y no puede ser igual a la sugerencia. En 10 % buscas en LinkedIn Learning y agregas cursos.',
+      'Al agregar una prioridad, la IA prepara su propia sugerencia y unos temas de cursos. Tarda unos minutos y aparece sola en la tarjeta; mientras tanto ves una sugerencia básica y puedes guardar sin esperar. Al aprobar una evaluación, las brechas más grandes ya quedan pedidas.',
       'Elige <b>Guardar prioridad</b>. La persona ve su plan cuando apruebas la evaluación, sin las sugerencias.',
     ],
     img: 'plan-lider', marca: [3, 59, 93, 40], alt: 'Plan de una persona. Marcadas: las acciones 70 % y 20 %, con la sugerencia y la propuesta, y los cursos del 10 %.',
@@ -521,9 +522,9 @@ const HOJAS = [
   {
     id: 'planning', hoja: 'Planning - Career Plan', oculta: false, img: 'plan-lider',
     antes: 'Hasta seis prioridades, cada una con tres acciones (70 % experiencia, 20 % mentoría, 10 % formación), su resultado esperado y su estado.',
-    ahora: 'El líder arma el plan desde el detalle de la persona: hasta dos prioridades activas por categoría. En 70 % y 20 % ve una sugerencia de solo lectura y escribe su propia propuesta. En 10 % agrega cursos de LinkedIn Learning.',
+    ahora: 'El líder arma el plan desde el detalle de la persona: hasta dos prioridades activas por categoría. En 70 % y 20 % ve una sugerencia de solo lectura, preparada por la IA en unos minutos, y escribe su propia propuesta. En 10 % agrega cursos de LinkedIn Learning.',
     donde: [['Plan 70/20/10, desde el detalle de una persona', '#/organizacion']],
-    dato: 'Hoja Prioridades, que reemplaza a Planes.',
+    dato: 'Hoja Prioridades, que reemplaza a Planes. Las sugerencias de la IA quedan en la hoja SugerenciasIA.',
     cambio: 'La propuesta es obligatoria y no puede ser igual a la sugerencia. Cada acción tiene estado: Sin empezar, En curso, Completado o Cancelado. La persona actualiza el estado; solo el líder cancela. Una prioridad cancelada libera su cupo.',
   },
   {

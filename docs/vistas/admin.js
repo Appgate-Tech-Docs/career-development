@@ -940,6 +940,9 @@ const ETIQUETA_CONFIG = {
   codigo_espera_segundos: 'Espera mínima entre dos códigos (segundos)',
   codigo_max_hora: 'Códigos por correo y por hora',
   nombre_herramienta: 'Nombre en los correos',
+  ia_clave: 'Clave de servicio de la IA (n8n)',
+  ia_max_hora: 'Sugerencias de IA por líder y por hora',
+  ia_al_aprobar: 'Brechas que se piden solas a la IA al aprobar',
 };
 
 // Lo que falta en la ronda, para decidir antes de cerrarla.
@@ -966,7 +969,10 @@ export function vistaAdminRonda() {
       <th scope="row" class="table__rowhead">${esc(ETIQUETA_CONFIG[c.clave] ?? c.clave)}
         ${c.nota ? `<span class="linea-aparte text-sm text-muted">${esc(c.nota)}</span>` : ''}</th>
       <td>${esc(FECHAS.has(c.clave) ? fechaLegible(c.valor) : String(c.valor ?? ''))}</td>
-      <td><button type="button" class="btn btn--ghost btn--sm" data-config="${esc(c.clave)}">Cambiar<span class="sr-only"> ${esc(ETIQUETA_CONFIG[c.clave] ?? c.clave)}</span></button></td>
+      <td>${c.secreta
+        // La clave de servicio de n8n se pone solo en el Excel: el servidor no la manda ni deja cambiarla aquí.
+        ? '<span class="text-sm text-muted">Se cambia en el Excel</span>'
+        : `<button type="button" class="btn btn--ghost btn--sm" data-config="${esc(c.clave)}">Cambiar<span class="sr-only"> ${esc(ETIQUETA_CONFIG[c.clave] ?? c.clave)}</span></button>`}</td>
     </tr>`;
   const tablaAjustes = (lista, titulo) => `
       <div class="table-wrap">

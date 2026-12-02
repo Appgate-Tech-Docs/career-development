@@ -51,6 +51,7 @@ interface Respuesta { ok: boolean; error?: { codigo: string; mensaje: string }; 
 interface Peticion {
   accion?: string;
   token?: string;
+  clave?: string;   // solo n8n: la clave de servicio de las sugerencias (acciones ia.*)
   datos?: { [clave: string]: unknown };
 }
 
@@ -230,7 +231,17 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
   // escribe.
   const libro: { [tabla: string]: { columnas: string[]; valores: Valor[][] } } = {};
   for (const nombre of TABLAS) {
-    const t = workbook.getTable(nombre);
+    let t = workbook.getTable(nombre);
+    // Las tablas que llegaron después del primer libro se crean solas la
+    // primera vez, en una hoja propia: así actualizar el script basta.
+    const nueva = CREAR_SI_FALTA[nombre];
+    if (!t && nueva) {
+      const hoja = workbook.getWorksheet(nombre) ?? workbook.addWorksheet(nombre);
+      const cabecera = hoja.getRangeByIndexes(0, 0, 1, nueva.length);
+      cabecera.setValues([nueva]);
+      t = workbook.addTable(cabecera, true);
+      t.setName(nombre);
+    }
     if (!t) continue;   // el motor responde "Falta la tabla" si la necesita
     const columnas = t.getHeaderRowRange().getValues()[0].map((c) => String(c));
     const valores = t.getRowCount() > 0 ? t.getRangeBetweenHeaderAndTotal().getValues() : [];
@@ -268,8 +279,16 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
 const TABLAS = [
   'Config', 'Modelo', 'Habilidades', 'Cargos', 'CargoHabilidades', 'Equipos', 'Personas',
   'Administradores', 'Pares', 'Nivelacion', 'Evaluaciones', 'Cierres', 'Prioridades',
-  'Codigos', 'Sesiones', 'Auditoria',
+  'Codigos', 'Sesiones', 'Auditoria', 'SugerenciasIA',
 ];
+
+/** Columnas de las tablas que `main` crea si el libro todavía no las tiene. */
+const CREAR_SI_FALTA: { [tabla: string]: string[] } = {
+  SugerenciasIA: [
+    'id', 'ronda_id', 'persona_id', 'skill_id', 'estado', 'origen', 'pedida_por', 'ts_pedida',
+    'ts_tomada', 'ts_lista', 'intentos', 'sugerencia70', 'sugerencia20', 'cursos', 'error',
+  ],
+};
 
 /* -------------------------------------------------------------------------
    Despacho
@@ -303,6 +322,8 @@ function despachar(ctx: Contexto, p: Peticion): Salida {
   // Lo único que se puede pedir sin sesión.
   if (accion === 'solicitarCodigo') return solicitarCodigo(ctx, d);
   if (accion === 'verificarCodigo') return sinCorreo(verificarCodigo(ctx, d));
+  // n8n entra con su clave de servicio, no con la sesión de una persona.
+  if (accion.indexOf('ia.') === 0) return sinCorreo(servicioIA(ctx, accion, texto(p.clave), d));
 
   const u = sesionValida(ctx, texto(p.token));
 
@@ -316,7 +337,8 @@ function despachar(ctx: Contexto, p: Peticion): Salida {
     case 'guardarPrioridad': return sinCorreo(guardarPrioridad(ctx, u, d));
     case 'estadoPrioridad': return sinCorreo(estadoPrioridad(ctx, u, d));
     case 'borrarPrioridad': return sinCorreo(borrarPrioridad(ctx, u, d));
-    case 'contextoIA': return sinCorreo(contextoIA(ctx, u, d));
+    case 'pedirSugerenciaIA': return sinCorreo(pedirSugerenciaIA(ctx, u, d));
+    case 'sugerenciasIA': return sinCorreo(sugerenciasIA(ctx, u, d));
     default: break;
   }
 
@@ -768,15 +790,17 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     areas_con_cargos: Array.from(new Set(ctx.filas('Cargos').filter((c) => !verdadero(c.oculto)).map((c) => texto(c.area)))),
   };
 
+  // Sugerencias de la IA: las genera n8n por su cuenta y quedan en el libro.
+  // Solo las ve quien arma el plan (el líder de la persona) y la
+  // administración. La persona no, ni con la evaluación aprobada.
+  if (misReportes.length || admin) {
+    respuesta.ia_activa = iaActiva(ctx);
+    respuesta.sugerencias_ia = ctx.filas('SugerenciasIA')
+      .filter((x) => texto(x.ronda_id) === ronda && (admin || misReportesIds.has(texto(x.persona_id))))
+      .map(salidaSugerencia);
+  }
   // Quien lidera elige el par de cada reporte entre la gente activa de la
   // empresa: llega solo el nombre y el área, nada más.
-  // Dónde pedir sugerencias a la IA (n8n). Vive en la hoja Config y no en el
-  // código publicado: solo lo recibe quien arma planes.
-  if (misReportes.length || admin) {
-    const ia = texto(ctx.config('ia_url', ''));
-    // https siempre; http solo para el servidor local de desarrollo.
-    if (/^https:\/\//.test(ia) || /^http:\/\/localhost:\d+\//.test(ia)) respuesta.ia_url = ia;
-  }
   if (misReportes.length) {
     respuesta.candidatos_par = ctx.filas('Personas')
       .filter((p) => visible(p) && texto(p.id) !== u.id)
@@ -787,7 +811,13 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     respuesta.administracion = {
       pares: ctx.filas('Pares').filter((x) => texto(x.ronda_id) === ronda && verdadero(x.activo))
         .map((x) => ({ evaluador_id: texto(x.evaluador_id), evaluado_id: texto(x.evaluado_id) })),
-      config: ctx.filas('Config').map((c) => ({ clave: texto(c.clave), valor: c.valor, nota: texto(c.nota) })),
+      // La clave de servicio de n8n no sale nunca al navegador: solo si está puesta.
+      config: ctx.filas('Config').map((c) => ({
+        clave: texto(c.clave),
+        valor: CONFIG_SECRETA.indexOf(texto(c.clave)) >= 0 ? (texto(c.valor) ? '(configurada)' : '') : c.valor,
+        nota: texto(c.nota),
+        ...(CONFIG_SECRETA.indexOf(texto(c.clave)) >= 0 ? { secreta: true } : {}),
+      })),
     };
   }
   return respuesta;
@@ -1074,7 +1104,9 @@ function aprobarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
   auditar(ctx, u, {
     accion: 'evaluacion.aprobar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),
   });
-  return { ok: true };
+  // Las brechas más grandes quedan pedidas a la IA: cuando el líder llegue al
+  // plan, sus sugerencias ya están listas.
+  return { ok: true, sugerencias_pedidas: encolarBrechas(ctx, u, p) };
 }
 
 function adminReabrir(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
@@ -1329,6 +1361,9 @@ function adminActualizar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
   const cambios = { ...((d.cambios ?? {}) as { [campo: string]: unknown }) };
   const motivo = recortar(d.motivo, 500);
 
+  if (entidad === 'config' && CONFIG_SECRETA.indexOf(id) >= 0) {
+    fallar('permiso', 'Esta clave se cambia solo en el Excel, no desde el portal.');
+  }
   if (entidad === 'persona' && id === u.id && 'activo' in cambios && !verdadero(cambios.activo)) {
     fallar('datos', 'No puedes desactivarte a ti mismo: perderías el acceso a la administración.');
   }
@@ -1499,65 +1534,284 @@ function adminAnularEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unkn
 }
 
 /* -------------------------------------------------------------------------
-   Contexto para la IA (sugerencias del plan)
+   Sugerencias de la IA (plan 70/20/10), en diferido
    -------------------------------------------------------------------------
-   Lo pide n8n, no el navegador: el navegador manda su token a n8n, n8n lo
-   reenvía acá con esta acción, y solo si quien pide es el líder de la
-   persona (o administra) recibe el contexto. Así la IA no queda abierta a
-   cualquiera que conozca la dirección de n8n.
+   El navegador nunca habla con n8n. Funciona como una cola en el libro:
 
-   Sin datos personales: ni nombres ni correos. Va el cargo, la habilidad,
-   los niveles, las notas por rol y los comentarios de las notas bajas.
+   1. Se pide una sugerencia: el líder al agregar una prioridad
+      (pedirSugerenciaIA) o el motor solo, al aprobar una evaluación, para las
+      brechas más grandes (encolarBrechas). Queda una fila «pendiente» en
+      SugerenciasIA, una por persona y habilidad.
+   2. Cada pocos minutos n8n llama al flujo con su clave de servicio
+      (ia.pendientes): recibe las pendientes con su contexto, SIN nombres ni
+      correos, y las marca «procesando».
+   3. n8n pregunta a Bedrock y devuelve cada resultado (ia.guardar): la fila
+      pasa a «lista», o vuelve a «pendiente» si falló, hasta IA_REINTENTOS.
+   4. El portal las lee en `inicio` como cualquier otro dato. Solo el líder
+      de la persona y la administración; la persona no las ve.
    ------------------------------------------------------------------------- */
 
-function contextoIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+/** Claves de Config que no viajan al navegador ni se editan desde el portal. */
+const CONFIG_SECRETA = ['ia_clave'];
+
+const IA_REINTENTOS = 3;
+const IA_TOMADA_MS = 15 * 60000;   // una «procesando» más vieja se da por perdida y se vuelve a tomar
+const IA_ESTADOS_EN_CURSO = ['pendiente', 'procesando'];
+
+/** La IA está activa cuando hay clave de servicio en Config (ia_clave). */
+function iaActiva(ctx: Contexto): boolean {
+  return texto(ctx.config('ia_clave', '')).length >= 32;
+}
+
+/** Comparación en tiempo constante: el tiempo de respuesta no delata la clave. */
+function mismaClave(a: string, b: string): boolean {
+  let dif = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) dif |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  return dif === 0;
+}
+
+function sugerenciaDe(ctx: Contexto, ronda: string, personaId: string, skillId: string): Fila | null {
+  return ctx.filas('SugerenciasIA').find((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId
+    && texto(x.skill_id) === skillId) ?? null;
+}
+
+function salidaSugerencia(x: Fila): { [k: string]: unknown } {
+  let cursos: unknown = [];
+  try { cursos = JSON.parse(texto(x.cursos) || '[]') as unknown; } catch { cursos = []; }
+  const estado = texto(x.estado);
+  return {
+    persona_id: texto(x.persona_id), skill_id: texto(x.skill_id), estado,
+    sugerencia70: texto(x.sugerencia70), sugerencia20: texto(x.sugerencia20), cursos: Array.isArray(cursos) ? cursos : [],
+    ts_pedida: Number(x.ts_pedida) || null, ts_lista: Number(x.ts_lista) || null,
+    error: estado === 'error' ? texto(x.error) : '',
+  };
+}
+
+/**
+ * Deja pedida la sugerencia de una habilidad. Si ya hay una en curso, no hace
+ * nada; si ya hay una lista o fallida, solo la vuelve a pedir con `otra`.
+ * Mientras se prepara la nueva, la anterior sigue a la vista.
+ */
+function encolarIA(ctx: Contexto, actor: { id: string }, p: Fila, skillId: string, origen: string, otra: boolean): { fila: Fila; nueva: boolean } {
+  const ronda = rondaActiva(ctx);
+  const personaId = texto(p.id);
+  const x = sugerenciaDe(ctx, ronda, personaId, skillId);
+  if (x) {
+    if (IA_ESTADOS_EN_CURSO.indexOf(texto(x.estado)) >= 0 || !otra) return { fila: x, nueva: false };
+    x.estado = 'pendiente'; x.origen = origen; x.pedida_por = actor.id; x.ts_pedida = ctx.ahora;
+    x.ts_tomada = ''; x.intentos = 0; x.error = '';
+    ctx.marcar('SugerenciasIA', x);
+    return { fila: x, nueva: true };
+  }
+  const fila = ctx.agregar('SugerenciasIA', {
+    id: `sia-${slug(ronda)}-${slug(personaId)}-${slug(skillId)}`, ronda_id: ronda, persona_id: personaId, skill_id: skillId,
+    estado: 'pendiente', origen, pedida_por: actor.id, ts_pedida: ctx.ahora, ts_tomada: '', ts_lista: '', intentos: 0,
+    sugerencia70: '', sugerencia20: '', cursos: '', error: '',
+  });
+  return { fila, nueva: true };
+}
+
+interface NotaVigente { nota: number; comentario: string; }
+
+/** Notas vigentes de una persona en la ronda, por habilidad y rol: solo de quien hoy ocupa cada rol. */
+function notasVigentes(ctx: Contexto, personaId: string): { [skill: string]: { [rol: string]: NotaVigente } } {
+  const ronda = rondaActiva(ctx);
+  const s = estadoEvaluacion(ctx, personaId);
+  const autorDe: { [rol: string]: string } = { Employee: personaId, Leader: s.liderId, Peer: s.parId };
+  const out: { [skill: string]: { [rol: string]: NotaVigente } } = {};
+  for (const e of ctx.filas('Evaluaciones')) {
+    if (texto(e.ronda_id) !== ronda || texto(e.evaluado_id) !== personaId || verdadero(e.anulada)) continue;
+    const rol = texto(e.rol);
+    if (!autorDe[rol] || texto(e.evaluador_id) !== autorDe[rol]) continue;
+    const sid = texto(e.skill_id);
+    if (!out[sid]) out[sid] = {};
+    out[sid][rol] = { nota: Number(e.puntaje), comentario: texto(e.comentario) };
+  }
+  return out;
+}
+
+/**
+ * Al aprobar: pide las sugerencias de las brechas más grandes (ia_al_aprobar,
+ * 3 por defecto). Primero lo que está por debajo del nivel, más aún con
+ * desempeño bajo; después lo que está en el nivel con desempeño bajo.
+ */
+function encolarBrechas(ctx: Contexto, actor: { id: string }, p: Fila): number {
+  if (!iaActiva(ctx)) return 0;
+  const cuantas = Math.max(0, Math.min(10, ctx.numero('ia_al_aprobar', 3)));
+  if (!cuantas) return 0;
+  const ronda = rondaActiva(ctx);
+  const personaId = texto(p.id);
+  const notas = notasVigentes(ctx, personaId);
+  const nivelDe: { [sid: string]: string } = {};
+  for (const n of ctx.filas('Nivelacion')) {
+    if (texto(n.ronda_id) === ronda && texto(n.persona_id) === personaId) nivelDe[texto(n.skill_id)] = texto(n.nivel);
+  }
+  const requerido: { [sid: string]: string } = {};
+  for (const x of ctx.filas('CargoHabilidades')) if (texto(x.cargo_id) === texto(p.cargo_id)) requerido[texto(x.skill_id)] = texto(x.nivel_esperado);
+
+  const puntaje = (sid: string): number => {
+    const deSkill = notas[sid] ?? {};
+    const ns = Object.keys(deSkill).map((r) => deSkill[r].nota);
+    const desempeno = ns.length ? ns.reduce((a, v) => a + v, 0) / ns.length : 5;
+    const brecha = NIVELES.indexOf(requerido[sid]) - NIVELES.indexOf(nivelDe[sid]);
+    if (NIVELES.indexOf(nivelDe[sid]) >= 0 && brecha > 0) return 100 * brecha + (desempeno < NOTA_CON_COMENTARIO ? 50 : 0) + (5 - desempeno);
+    if (desempeno < NOTA_CON_COMENTARIO) return 10 + (NOTA_CON_COMENTARIO - desempeno) * 10;
+    return 0;
+  };
+  const elegidas = Array.from(habilidadesDelCargo(ctx, p))
+    .map((sid) => ({ sid, v: puntaje(sid) }))
+    .filter((x) => x.v > 0)
+    .sort((a, b) => b.v - a.v)
+    .slice(0, cuantas);
+  let n = 0;
+  for (const x of elegidas) if (encolarIA(ctx, actor, p, x.sid, 'aprobacion', false).nueva) n += 1;
+  return n;
+}
+
+function pedirSugerenciaIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
   const personaId = texto(d.personaId);
   const p = exigirLider(ctx, u, personaId, 'pedir sugerencias para su plan');
+  if (!iaActiva(ctx)) fallar('ia', 'La IA no está configurada.');
   if (!estadoEvaluacion(ctx, personaId).completa) fallar('incompleta', 'Las sugerencias se piden cuando los tres terminaron de calificar.');
   const skillId = texto(d.skillId);
   if (!habilidadesDelCargo(ctx, p).has(skillId)) fallar('datos', 'Esa habilidad no es del cargo de esta persona.');
 
   // Tope por persona y hora: cada sugerencia cuesta una llamada al modelo.
   const tope = ctx.numero('ia_max_hora', 40);
-  const recientes = ctx.filas('Auditoria').filter((a) => texto(a.actor_id) === u.id && texto(a.accion) === 'ia.sugerencia'
+  const recientes = ctx.filas('Auditoria').filter((a) => texto(a.actor_id) === u.id && texto(a.accion) === 'ia.solicitud'
     && Number(a.ts) > ctx.ahora - 3600000).length;
   if (recientes >= tope) fallar('limite', 'Pediste muchas sugerencias en la última hora. Intenta más tarde.');
 
+  const { fila, nueva } = encolarIA(ctx, u, p, skillId, 'prioridad', verdadero(d.otra));
+  if (nueva) {
+    auditar(ctx, u, {
+      accion: 'ia.solicitud', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
+      equipo_id: texto(p.equipo_id), detalle: skillNombre(ctx, skillId),
+    });
+  }
+  return { ok: true, sugerencia: salidaSugerencia(fila) };
+}
+
+/** Para que el plan abierto se actualice solo, sin recargar todo `inicio`. */
+function sugerenciasIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const personaId = texto(d.personaId);
+  exigirLider(ctx, u, personaId, 'ver las sugerencias de su plan');
   const ronda = rondaActiva(ctx);
+  return {
+    ok: true,
+    sugerencias: ctx.filas('SugerenciasIA')
+      .filter((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId)
+      .map(salidaSugerencia),
+  };
+}
+
+/**
+ * Lo que la IA necesita de UNA habilidad de UNA persona, sin nombres ni
+ * correos: el cargo, la habilidad con la descripción de cada nivel, el nivel
+ * asignado y el requerido, las notas por rol y los comentarios.
+ */
+function contextoIA(ctx: Contexto, p: Fila, skillId: string): { [k: string]: unknown } {
+  const ronda = rondaActiva(ctx);
+  const personaId = texto(p.id);
   const h = ctx.filas('Habilidades').find((x) => texto(x.id) === skillId) as Fila;
   const c = ctx.filas('Cargos').find((x) => texto(x.id) === texto(p.cargo_id));
   const req = ctx.filas('CargoHabilidades').find((x) => texto(x.cargo_id) === texto(p.cargo_id) && texto(x.skill_id) === skillId);
   const niv = ctx.filas('Nivelacion').find((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId && texto(x.skill_id) === skillId);
+  const deSkill = notasVigentes(ctx, personaId)[skillId] ?? {};
   const notas: { [rol: string]: number | null } = { Employee: null, Leader: null, Peer: null };
   const comentarios: string[] = [];
-  const s = estadoEvaluacion(ctx, personaId);
-  const autorDe: { [rol: string]: string } = { Employee: personaId, Leader: s.liderId, Peer: s.parId };
-  for (const e of ctx.filas('Evaluaciones')) {
-    if (texto(e.ronda_id) !== ronda || texto(e.evaluado_id) !== personaId || texto(e.skill_id) !== skillId || verdadero(e.anulada)) continue;
-    const rol = texto(e.rol);
-    if (!(rol in notas) || texto(e.evaluador_id) !== autorDe[rol]) continue;
-    notas[rol] = Number(e.puntaje);
-    if (texto(e.comentario)) comentarios.push(`${rol === 'Employee' ? 'Autoevaluación' : rol === 'Leader' ? 'Líder' : 'Par'}: ${recortar(e.comentario, 600)}`);
+  for (const rol of ['Employee', 'Leader', 'Peer']) {
+    const x = deSkill[rol];
+    if (!x) continue;
+    notas[rol] = x.nota;
+    if (x.comentario) comentarios.push(`${rol === 'Employee' ? 'Autoevaluación' : rol === 'Leader' ? 'Líder' : 'Par'}: ${recortar(x.comentario, 600)}`);
   }
   const presentes = Object.keys(notas).map((k) => notas[k]).filter((v): v is number => v !== null);
   const niveles: { [n: string]: string } = {};
   for (const n of NIVELES) niveles[n] = texto(h[COL_NIVEL[n]]);
-
-  auditar(ctx, u, {
-    accion: 'ia.sugerencia', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
-    equipo_id: texto(p.equipo_id), detalle: texto(h.nombre),
-  });
   return {
-    ok: true,
-    contexto: {
-      cargo: c ? texto(c.nombre) : '', area: c ? texto(c.area) : '',
-      habilidad: { nombre: texto(h.nombre), categoria: texto(h.tipo), descripcion: texto(h.descripcion), niveles },
-      nivel_asignado: niv ? texto(niv.nivel) : '', nivel_requerido: req ? texto(req.nivel_esperado) : '',
-      notas, desempeno: presentes.length ? Math.round((presentes.reduce((a, v) => a + v, 0) / presentes.length) * 10) / 10 : null,
-      comentarios,
-      idioma: 'es',
-    },
+    cargo: c ? texto(c.nombre) : '', area: c ? texto(c.area) : '',
+    habilidad: { nombre: texto(h.nombre), categoria: texto(h.tipo), descripcion: texto(h.descripcion), niveles },
+    nivel_asignado: niv ? texto(niv.nivel) : '', nivel_requerido: req ? texto(req.nivel_esperado) : '',
+    notas, desempeno: presentes.length ? Math.round((presentes.reduce((a, v) => a + v, 0) / presentes.length) * 10) / 10 : null,
+    comentarios,
+    idioma: 'es',
   };
+}
+
+/** Lo que llama n8n. Sin sesión: con la clave de servicio de Config (ia_clave). */
+function servicioIA(ctx: Contexto, accion: string, clave: string, d: { [k: string]: unknown }): Respuesta {
+  const esperada = texto(ctx.config('ia_clave', ''));
+  if (esperada.length < 32) fallar('permiso', 'La IA no está configurada.');
+  if (!mismaClave(clave, esperada)) fallar('permiso', 'Clave de servicio inválida.');
+  if (accion === 'ia.pendientes') return iaPendientes(ctx, d);
+  if (accion === 'ia.guardar') return iaGuardar(ctx, d);
+  return fallar('accion', `Acción desconocida: ${accion}.`);
+}
+
+function iaPendientes(ctx: Contexto, d: { [k: string]: unknown }): Respuesta {
+  const max = Math.max(1, Math.min(10, Number(d.max) || 5));
+  const ronda = rondaActiva(ctx);
+  const candidatas = ctx.filas('SugerenciasIA')
+    .filter((x) => texto(x.ronda_id) === ronda && (texto(x.estado) === 'pendiente'
+      || (texto(x.estado) === 'procesando' && Number(x.ts_tomada) < ctx.ahora - IA_TOMADA_MS)))
+    .sort((a, b) => Number(a.ts_pedida) - Number(b.ts_pedida));
+  const pendientes: { id: string; contexto: { [k: string]: unknown } }[] = [];
+  for (const x of candidatas) {
+    if (pendientes.length >= max) break;
+    const p = persona(ctx, texto(x.persona_id));
+    const skillId = texto(x.skill_id);
+    const vigente = p !== null && visible(p) && habilidadesDelCargo(ctx, p).has(skillId) && estadoEvaluacion(ctx, texto(p.id)).completa;
+    const agotada = Number(x.intentos) >= IA_REINTENTOS;
+    if (!vigente || agotada) {
+      x.estado = 'error';
+      x.error = vigente ? 'La IA no respondió después de varios intentos.' : 'Ya no aplica: cambió el cargo, la persona o la evaluación.';
+      ctx.marcar('SugerenciasIA', x);
+      continue;
+    }
+    x.estado = 'procesando';
+    x.ts_tomada = ctx.ahora;
+    x.intentos = Number(x.intentos || 0) + 1;
+    ctx.marcar('SugerenciasIA', x);
+    pendientes.push({ id: texto(x.id), contexto: contextoIA(ctx, p as Fila, skillId) });
+  }
+  return { ok: true, pendientes };
+}
+
+function iaGuardar(ctx: Contexto, d: { [k: string]: unknown }): Respuesta {
+  const x = ctx.filas('SugerenciasIA').find((y) => texto(y.id) === texto(d.id));
+  if (!x) fallar('datos', 'Esa solicitud no existe.');
+  const fila = x as Fila;
+  // Una respuesta tardía de una solicitud que ya se volvió a tomar o se
+  // descartó no pisa nada.
+  if (texto(fila.estado) !== 'procesando') return { ok: true, ignorada: true };
+
+  const s70 = recortar(d.sugerencia70, 4000);
+  const s20 = recortar(d.sugerencia20, 4000);
+  const p = persona(ctx, texto(fila.persona_id));
+  if (!s70 || !s20) {
+    const reintentar = Number(fila.intentos) < IA_REINTENTOS;
+    fila.estado = reintentar ? 'pendiente' : 'error';
+    fila.error = recortar(d.error, 500) || 'La IA no devolvió una sugerencia válida.';
+    ctx.marcar('SugerenciasIA', fila);
+    return { ok: true, estado: fila.estado };
+  }
+  const cursos = (Array.isArray(d.cursos) ? (d.cursos as unknown[]) : []).slice(0, 5).map((c) => {
+    const o = (c ?? {}) as { [k: string]: unknown };
+    return { titulo: recortar(o.titulo, 200), busqueda: recortar(o.busqueda, 80) };
+  }).filter((c) => c.titulo);
+  fila.estado = 'lista';
+  fila.sugerencia70 = s70;
+  fila.sugerencia20 = s20;
+  fila.cursos = JSON.stringify(cursos);
+  fila.ts_lista = ctx.ahora;
+  fila.error = '';
+  ctx.marcar('SugerenciasIA', fila);
+  auditar(ctx, { id: 'ia', nombre: 'IA (n8n)' }, {
+    accion: 'ia.sugerencia', entidad: 'persona', entidad_id: texto(fila.persona_id), entidad_nombre: p ? texto(p.nombre) : texto(fila.persona_id),
+    equipo_id: p ? texto(p.equipo_id) : '', detalle: skillNombre(ctx, texto(fila.skill_id)),
+  });
+  return { ok: true, estado: 'lista' };
 }
 
 /* -------------------------------------------------------------------------
@@ -1670,6 +1924,7 @@ function adminImportar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): 
   if (verdadero(d.aprobar) && !cierreDe(ctx, personaId)) {
     ctx.agregar('Cierres', { ronda_id: ronda, persona_id: personaId, aprobado_por: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), activo: true });
     aprobada = true;
+    encolarBrechas(ctx, u, p);
   }
   auditar(ctx, u, {
     accion: 'importar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),

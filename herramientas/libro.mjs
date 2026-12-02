@@ -54,7 +54,10 @@ export function libroSimulado(tablas) {
     getValues: () => filas.map((f) => [...f]),
     getCell: (i, j) => ({ setValue: (v) => { filas[i][j] = v; } }),
   });
-  return {
+  // Hojas y tablas creadas por el script (CREAR_SI_FALTA en motor.ts). Como
+  // en Excel, una tabla nueva con solo encabezado trae una fila vacía.
+  const hojas = new Map();
+  const libro = {
     getTable(nombre) {
       const t = tablas[nombre];
       if (!t) return undefined;
@@ -63,9 +66,27 @@ export function libroSimulado(tablas) {
         getRangeBetweenHeaderAndTotal: () => rango(t.valores),
         getRowCount: () => t.valores.length,
         addRows: (_i, valores) => { t.valores.push(...valores.map((f) => [...f])); },
+        setName: () => {},
       };
     },
+    getWorksheet: (nombre) => hojas.get(nombre),
+    addWorksheet(nombre) {
+      const celdas = [];
+      const hoja = {
+        nombre,
+        celdas,
+        getRangeByIndexes: () => ({ hoja, setValues: (v) => { celdas.splice(0, celdas.length, ...v); } }),
+      };
+      hojas.set(nombre, hoja);
+      return hoja;
+    },
+    addTable(rangoCabecera) {
+      const { hoja } = rangoCabecera;
+      tablas[hoja.nombre] = { columnas: [...hoja.celdas[0]], valores: [hoja.celdas[0].map(() => '')] };
+      return libro.getTable(hoja.nombre);
+    },
   };
+  return libro;
 }
 
 function valorDeCelda(v) {

@@ -3,64 +3,21 @@
   "nodes": [
     {
       "parameters": {
-        "httpMethod": "POST",
-        "path": "cdp-sugerencias",
-        "responseMode": "responseNode",
-        "options": {
-          "allowedOrigins": "https://appgate-tech-docs.github.io,http://localhost:8130"
-        }
-      },
-      "id": "995df427-4f3c-5b75-bdc4-d6ba514f27cc",
-      "name": "Webhook",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
-      "position": [
-        0,
-        300
-      ],
-      "webhookId": "d650ef4e-c041-5faf-a5d5-845618734672"
-    },
-    {
-      "parameters": {
-        "jsCode": "// El navegador manda text/plain para evitar la consulta previa de CORS.\nlet b = $json.body ?? {};\nif (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }\nconst token = String(b.token ?? '');\nconst personaId = String(b.personaId ?? '');\nconst skillId = String(b.skillId ?? '');\nconst valido = /^[0-9a-f]{32,64}$/.test(token) && /^[\\w.-]{1,120}$/.test(personaId) && /^[\\w.-]{1,160}$/.test(skillId);\nreturn [{ json: { valido, peticion: JSON.stringify({ accion: 'contextoIA', token, datos: { personaId, skillId } }) } }];"
-      },
-      "id": "469e7364-759e-55cc-afa2-f8b595f506ce",
-      "name": "Leer petición",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [
-        220,
-        300
-      ]
-    },
-    {
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "typeValidation": "loose"
-          },
-          "combinator": "and",
-          "conditions": [
+        "rule": {
+          "interval": [
             {
-              "id": "v",
-              "leftValue": "={{ $json.valido }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
+              "field": "cronExpression",
+              "expression": "*/5 7-19 * * 1-5"
             }
           ]
         }
       },
-      "id": "43298aa1-777c-5ee8-a3da-8553cb976a38",
-      "name": "¿Petición válida?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "id": "d7f51fc2-65a6-5a0a-973d-3fb630975033",
+      "name": "Cada 5 minutos, horario laboral",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
       "position": [
-        440,
+        0,
         300
       ]
     },
@@ -68,12 +25,13 @@
       "parameters": {
         "method": "POST",
         "url": "https://defaultb93e809a49c54a0fa60682b846acc3.0d.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/06/workflows/b0e558d081534ca0a9bfdb1f3f29e035/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=L8qkg0zC9I0y2Chw4xHBZ1mMciRJVIwRxLEThPwABSw",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
         "sendBody": true,
-        "contentType": "raw",
-        "rawContentType": "text/plain",
-        "body": "={{ $json.peticion }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ accion: 'ia.pendientes', datos: { max: 5 } }) }}",
         "options": {
-          "timeout": 60000,
+          "timeout": 120000,
           "response": {
             "response": {
               "responseFormat": "json"
@@ -81,44 +39,31 @@
           }
         }
       },
-      "id": "b7d64811-51ff-5b2f-895a-dbb9bfb8e08e",
-      "name": "Validar sesión y traer contexto",
+      "id": "2e3b5201-0485-5ca3-8353-d0fb09b35c76",
+      "name": "Pedir pendientes",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        660,
-        200
-      ]
+        220,
+        300
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "name": "CDP - clave de servicio"
+        }
+      }
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "typeValidation": "loose"
-          },
-          "combinator": "and",
-          "conditions": [
-            {
-              "id": "ok",
-              "leftValue": "={{ $json.ok }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ]
-        }
+        "jsCode": "// El flujo responde { ok, pendientes: [{ id, contexto }] }. Sin pendientes no\n// sale ningún ítem y la ejecución termina acá, sin llamar al modelo.\nconst r = $json;\nif (!r.ok) throw new Error('El flujo no entregó las pendientes: ' + JSON.stringify(r.error ?? r));\nreturn (r.pendientes ?? []).map((p) => ({ json: { id: p.id, contexto: p.contexto } }));"
       },
-      "id": "8810b1ca-81ef-54a6-9fe3-f56a3520ea42",
-      "name": "¿Puede pedirla?",
-      "type": "n8n-nodes-base.if",
+      "id": "2cad7520-9774-5b47-b0a1-6d66975e0a31",
+      "name": "Separar pendientes",
+      "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
-        200
+        440,
+        300
       ]
     },
     {
@@ -134,9 +79,10 @@
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 1.7,
       "position": [
-        1100,
-        100
-      ]
+        660,
+        300
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -148,8 +94,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatAwsBedrock",
       "typeVersion": 1.2,
       "position": [
-        1100,
-        320
+        660,
+        520
       ],
       "credentials": {
         "aws": {
@@ -160,155 +106,78 @@
     },
     {
       "parameters": {
-        "jsCode": "const crudo = String($json.output ?? $json.text ?? '');\nconst m = crudo.match(/\\{[\\s\\S]*\\}/);\nlet r = {};\ntry { r = JSON.parse(m ? m[0] : crudo); } catch { r = {}; }\nconst txt = (v, n) => String(v ?? '').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst cursos = (Array.isArray(r.cursos) ? r.cursos : []).slice(0, 5)\n  .map((c) => ({ titulo: txt(c?.titulo, 200), busqueda: txt(c?.busqueda, 80) }))\n  .filter((c) => c.titulo);\nconst s70 = txt(r.sugerencia70, 1200);\nconst s20 = txt(r.sugerencia20, 800);\nreturn [{ json: s70 && s20\n  ? { ok: true, sugerencia70: s70, sugerencia20: s20, cursos }\n  : { ok: false, error: { codigo: 'ia', mensaje: 'La IA no devolvió una sugerencia válida. Intenta de nuevo.' } } }];"
+        "jsCode": "// Una salida por solicitud, en el mismo orden. Si el modelo falló o no\n// devolvió JSON útil, se avisa el error y el motor la reintenta (hasta 3 veces).\nconst pedidas = $('Separar pendientes').all();\nconst txt = (v, n) => String(v ?? '').replace(/\\s+/g, ' ').trim().slice(0, n);\nreturn $input.all().map((it, i) => {\n  const id = pedidas[i].json.id;\n  if (it.json.error) {\n    return { json: { accion: 'ia.guardar', datos: { id, error: txt(it.json.error.message ?? it.json.error, 400) } } };\n  }\n  const crudo = String(it.json.output ?? it.json.text ?? '');\n  const m = crudo.match(/\\{[\\s\\S]*\\}/);\n  let r = {};\n  try { r = JSON.parse(m ? m[0] : crudo); } catch { r = {}; }\n  const cursos = (Array.isArray(r.cursos) ? r.cursos : []).slice(0, 5)\n    .map((c) => ({ titulo: txt(c?.titulo, 200), busqueda: txt(c?.busqueda, 80) }))\n    .filter((c) => c.titulo);\n  const s70 = txt(r.sugerencia70, 1200);\n  const s20 = txt(r.sugerencia20, 800);\n  return { json: { accion: 'ia.guardar', datos: s70 && s20\n    ? { id, sugerencia70: s70, sugerencia20: s20, cursos }\n    : { id, error: 'La IA no devolvió una sugerencia válida.' } } };\n});"
       },
-      "id": "95985925-e0b5-5792-be1c-ecae91d24718",
-      "name": "Leer respuesta",
+      "id": "035a2aae-b951-5628-8e57-40bd52962ba9",
+      "name": "Armar resultado",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1320,
-        100
+        880,
+        300
       ]
     },
     {
       "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ $json }}",
+        "method": "POST",
+        "url": "https://defaultb93e809a49c54a0fa60682b846acc3.0d.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/06/workflows/b0e558d081534ca0a9bfdb1f3f29e035/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=L8qkg0zC9I0y2Chw4xHBZ1mMciRJVIwRxLEThPwABSw",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
         "options": {
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "Cache-Control",
-                "value": "no-store"
-              }
-            ]
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
           }
         }
       },
-      "id": "6be324a1-5f48-5119-aba8-753bdc2a2e87",
-      "name": "Responder",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        1540,
-        100
-      ]
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { ok: false, error: $json.error ?? { codigo: 'permiso', mensaje: 'No se pudo validar la sesión.' } } }}",
-        "options": {
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "Cache-Control",
-                "value": "no-store"
-              }
-            ]
-          }
-        }
-      },
-      "id": "22ff6dfe-5328-57c2-8d0c-390a611adbc3",
-      "name": "Responder sin permiso",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
+      "id": "6065accb-cffb-5fbc-9054-8467096677ee",
+      "name": "Guardar en el Excel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         1100,
-        520
-      ]
-    },
-    {
-      "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ { ok: false, error: { codigo: 'peticion', mensaje: 'La petición no tiene el formato esperado.' } } }}",
-        "options": {
-          "responseHeaders": {
-            "entries": [
-              {
-                "name": "Cache-Control",
-                "value": "no-store"
-              }
-            ]
-          },
-          "responseCode": 400
+        300
+      ],
+      "credentials": {
+        "httpCustomAuth": {
+          "name": "CDP - clave de servicio"
         }
-      },
-      "id": "c4933206-8598-51d4-843e-85fa9ec0024d",
-      "name": "Responder petición inválida",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
-      "position": [
-        660,
-        460
-      ]
+      }
     }
   ],
   "connections": {
-    "Webhook": {
+    "Cada 5 minutos, horario laboral": {
       "main": [
         [
           {
-            "node": "Leer petición",
+            "node": "Pedir pendientes",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Leer petición": {
+    "Pedir pendientes": {
       "main": [
         [
           {
-            "node": "¿Petición válida?",
+            "node": "Separar pendientes",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "¿Petición válida?": {
-      "main": [
-        [
-          {
-            "node": "Validar sesión y traer contexto",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Responder petición inválida",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Validar sesión y traer contexto": {
-      "main": [
-        [
-          {
-            "node": "¿Puede pedirla?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "¿Puede pedirla?": {
+    "Separar pendientes": {
       "main": [
         [
           {
             "node": "Sugerir",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Responder sin permiso",
             "type": "main",
             "index": 0
           }
@@ -319,18 +188,18 @@
       "main": [
         [
           {
-            "node": "Leer respuesta",
+            "node": "Armar resultado",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Leer respuesta": {
+    "Armar resultado": {
       "main": [
         [
           {
-            "node": "Responder",
+            "node": "Guardar en el Excel",
             "type": "main",
             "index": 0
           }
@@ -350,7 +219,8 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "timezone": "America/Bogota"
   },
   "active": false
 }

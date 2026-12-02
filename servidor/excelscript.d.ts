@@ -7,14 +7,22 @@ declare namespace ExcelScript {
     getValues(): (string | number | boolean)[][];
     getCell(row: number, column: number): Range;
     setValue(value: string | number | boolean): void;
+    setValues(values: (string | number | boolean)[][]): void;
   }
   interface Table {
     getHeaderRowRange(): Range;
     getRangeBetweenHeaderAndTotal(): Range;
     getRowCount(): number;
     addRows(index?: number, values?: (string | number | boolean)[][]): void;
+    setName(name: string): void;
+  }
+  interface Worksheet {
+    getRangeByIndexes(startRow: number, startColumn: number, rowCount: number, columnCount: number): Range;
   }
   interface Workbook {
     getTable(key: string): Table | undefined;
+    getWorksheet(name: string): Worksheet | undefined;
+    addWorksheet(name?: string): Worksheet;
+    addTable(address: Range | string, hasHeaders: boolean): Table;
   }
 }

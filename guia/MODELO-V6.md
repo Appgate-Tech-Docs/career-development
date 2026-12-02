@@ -50,7 +50,12 @@ Los tres evaluadores pesan lo mismo. Los pesos de categoría viven en la hoja Mo
   - `Evaluaciones`: suma la columna `comentario` y acepta decimales;
   - `Cierres`: aprobación de cada evaluación;
   - `Prioridades`: reemplaza a `Planes`.
-- **IA** (sugerencias del plan y temas de cursos): workflow de n8n con Bedrock (`n8n/cdp-sugerencias.json`). n8n valida la sesión con el flujo antes de llamar al modelo, y el contexto va sin nombres ni correos. La dirección vive en la hoja Config (`ia_url`), no en el código publicado. Sin ella, la sugerencia sale del diagnóstico de la tabla anterior.
+- **IA** (sugerencias del plan y temas de cursos), **en diferido**: nadie necesita acceso a n8n y el navegador nunca lo llama.
+  - Se pide una sugerencia cuando el líder agrega una prioridad, y solas al aprobar una evaluación para las brechas más grandes (`ia_al_aprobar`, 3 por defecto). Queda una fila «pendiente» en la tabla `SugerenciasIA`, que el script crea si no existe.
+  - Cada 5 minutos, el workflow de n8n (`n8n/cdp-sugerencias.json`) pide al flujo las pendientes con su clave de servicio, las pasa por Bedrock y devuelve el resultado. El contexto va sin nombres ni correos.
+  - El portal lee el resultado como cualquier otro dato. Lo ven el líder de la persona y la administración; **la persona no ve las sugerencias**, ni con la evaluación aprobada.
+  - La clave de servicio vive en la hoja Config (`ia_clave`) y en una credencial de n8n. No viaja al navegador ni se cambia desde el portal. Sin ella, la sugerencia sale del diagnóstico de la tabla anterior.
+  - Si Bedrock falla, la solicitud se reintenta hasta 3 veces; después el líder ve el error y puede volver a pedirla.
 - **Importación de Excel ya diligenciados**: una pantalla de administración lee cada archivo dentro del navegador, uno por uno. El archivo no se sube a ningún lado: solo viajan los datos ya leídos, por HTTPS, después de que quien administra los revisa.
 
 ## Pendiente

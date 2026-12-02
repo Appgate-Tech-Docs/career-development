@@ -39,6 +39,35 @@ const tablas = GUARDAR && existsSync(ESTADO) ? JSON.parse(await readFile(ESTADO,
 const fuente = fuenteSobre(tablas);
 const buzon = [];
 
+/* --- n8n simulado ---------------------------------------------------------
+   Hace lo mismo que el workflow n8n/cdp-sugerencias.json, sin Bedrock: cada
+   pocos segundos pide las solicitudes pendientes con la clave de servicio y
+   devuelve una sugerencia armada con el contexto. La clave es solo de este
+   servidor, en memoria: no queda en ningún Excel.                           */
+const CLAVE_LOCAL = `local-${entropia()}`;
+{
+  const t = tablas.Config;
+  const [ic, iv] = [t.columnas.indexOf('clave'), t.columnas.indexOf('valor')];
+  const fila = t.valores.find((f) => f[ic] === 'ia_clave');
+  if (fila) fila[iv] = CLAVE_LOCAL;
+  else t.valores.push(t.columnas.map((c) => (c === 'clave' ? 'ia_clave' : c === 'valor' ? CLAVE_LOCAL : '')));
+}
+const IA_CADA_MS = Number(process.env.IA_CADA_MS || 8000);
+async function vueltaIA() {
+  const p = await api(JSON.stringify({ accion: 'ia.pendientes', clave: CLAVE_LOCAL, datos: { max: 5 } }));
+  for (const { id, contexto: c } of p.pendientes ?? []) {
+    const h = c.habilidad?.nombre ?? '';
+    await api(JSON.stringify({ accion: 'ia.guardar', clave: CLAVE_LOCAL, datos: {
+      id,
+      sugerencia70: `(Simulada) Asumir durante el trimestre un entregable real de «${h}», con una meta medible y revisión mensual con su líder.`,
+      sugerencia20: `(Simulada) Sesiones quincenales con alguien que ya esté en nivel ${c.nivel_requerido || 'avanzado'} en «${h}».`,
+      cursos: [{ titulo: `Fundamentos de ${h}`, busqueda: h }, { titulo: 'Comunicación efectiva en equipos técnicos', busqueda: 'effective communication' }],
+    } }));
+    console.log(`  ✦  IA simulada: sugerencia lista para «${h}»`);
+  }
+}
+setInterval(() => { vueltaIA().catch((e) => console.error('IA simulada:', e)); }, IA_CADA_MS);
+
 async function api(cuerpo) {
   const salida = JSON.parse(ejecutar(fuente, cuerpo, entropia(), Date.now()));
   if (salida.correo) {
@@ -65,27 +94,6 @@ const servidor = createServer(async (req, res) => {
       res.end(JSON.stringify(r));
       return;
     }
-    // Imita al workflow de n8n (n8n/cdp-sugerencias.json) sin llamar a
-    // Bedrock: valida la sesión con contextoIA, igual que n8n, y responde una
-    // sugerencia fija armada con el contexto.
-    if (url.pathname === '/dev/ia' && req.method === 'POST') {
-      let cuerpo = '';
-      for await (const parte of req) cuerpo += parte;
-      let b = {};
-      try { b = JSON.parse(cuerpo); } catch { /* petición inválida */ }
-      const c = await api(JSON.stringify({ accion: 'contextoIA', token: b.token, datos: { personaId: b.personaId, skillId: b.skillId } }));
-      await new Promise((r) => setTimeout(r, 1200));
-      const h = c.contexto?.habilidad?.nombre ?? '';
-      const r = c.ok ? {
-        ok: true,
-        sugerencia70: `(Simulada) Asumir durante el trimestre un entregable real de «${h}», con una meta medible y revisión mensual con su líder.`,
-        sugerencia20: `(Simulada) Sesiones quincenales con alguien que ya esté en nivel ${c.contexto.nivel_requerido || 'avanzado'} en «${h}».`,
-        cursos: [{ titulo: `Fundamentos de ${h}`, busqueda: h }, { titulo: 'Comunicación efectiva en equipos técnicos', busqueda: 'effective communication' }],
-      } : { ok: false, error: c.error };
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
-      res.end(JSON.stringify(r));
-      return;
-    }
     if (url.pathname === '/dev/buzon') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(buzon));
@@ -108,5 +116,6 @@ servidor.listen(PUERTO, () => {
   console.log(`\n  Desarrollo de Carrera — servidor local`);
   console.log(`  http://localhost:${PUERTO}`);
   console.log(`  Datos: ${GUARDAR ? 'se guardan en excel/local/estado.json' : 'en memoria; se reinician al cerrar (usa --guardar para conservarlos)'}`);
-  console.log('  Los códigos de ingreso aparecen acá y en /dev/buzon.\n');
+  console.log('  Los códigos de ingreso aparecen acá y en /dev/buzon.');
+  console.log(`  IA simulada: atiende la cola cada ${IA_CADA_MS / 1000} s (IA_CADA_MS para cambiarlo).\n`);
 });

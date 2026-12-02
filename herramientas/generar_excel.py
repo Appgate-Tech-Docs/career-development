@@ -73,12 +73,15 @@ ESQUEMA = {
     "Sesiones": ["token", "persona_id", "ts_creado", "ts_expira", "activa"],
     "Auditoria": ["ts", "fecha", "actor_id", "actor_nombre", "accion", "entidad", "entidad_id",
                   "entidad_nombre", "campo", "antes", "despues", "equipo_id", "detalle"],
+    # Cola de sugerencias de la IA. Si falta, el script la crea (CREAR_SI_FALTA en motor.ts).
+    "SugerenciasIA": ["id", "ronda_id", "persona_id", "skill_id", "estado", "origen", "pedida_por", "ts_pedida",
+                      "ts_tomada", "ts_lista", "intentos", "sugerencia70", "sugerencia20", "cursos", "error"],
 }
 
 # Columnas que NO son texto. Las demás se formatean como texto para que Excel
 # no convierta un id o un código en número o en fecha al escribir encima.
 NO_TEXTO = {"activa", "oculto", "activo", "usado", "anulada", "puntaje", "intentos", "codigo",
-            "ts", "ts_creado", "ts_expira", "ts_editado", "fecha"}
+            "ts", "ts_creado", "ts_expira", "ts_editado", "fecha", "ts_pedida", "ts_tomada", "ts_lista"}
 
 NIVELES = ["Basic", "Intermediate", "Advanced", "Expert"]
 RONDA_ID = "R2026-1"
@@ -345,8 +348,10 @@ def config():
         ["codigo_espera_segundos", 60, "Tiempo mínimo entre dos códigos al mismo correo."],
         ["codigo_max_hora", 5, "Códigos por correo y por hora."],
         ["nombre_herramienta", "Desarrollo de Carrera", "Asunto y firma del correo."],
-        ["ia_url", "", "Webhook de n8n para las sugerencias del plan (https://…). Vacío: sugerencias por reglas."],
-        ["ia_max_hora", 40, "Sugerencias de IA por líder y por hora."],
+        ["ia_clave", "", "Clave de servicio de n8n para las sugerencias de la IA (32 caracteres o más). "
+                         "La misma va en la credencial de n8n. Vacío: sugerencias por reglas, sin IA."],
+        ["ia_max_hora", 40, "Sugerencias que un líder puede pedir a la IA por hora."],
+        ["ia_al_aprobar", 3, "Al aprobar una evaluación, cuántas de las brechas más grandes se piden solas a la IA."],
     ]
 
 

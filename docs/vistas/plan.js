@@ -11,9 +11,11 @@
    - La persona ve su plan cuando la evaluación está aprobada, sin las
      sugerencias, y marca cómo va. Cancelar es decisión del líder.
 
-   La sugerencia sale hoy del diagnóstico (nivel frente al requerido ×
-   desempeño). Cuando la IA esté conectada por n8n, `sugerir` es lo único que
-   cambia: recibe el mismo contexto y devuelve los mismos dos textos.
+   La sugerencia de la IA se genera en diferido (n8n + Bedrock, ver
+   guia/MODELO-V6.md): agregar una prioridad la deja pedida, y mientras llega
+   se muestra la de reglas (`sugerir`, del diagnóstico nivel × desempeño).
+   Con algo en preparación, la vista pregunta cada minuto si ya está.
+   Las sugerencias son solo del líder: la persona no las ve.
 
    Lo que se escribe y todavía no se guardó vive en `memoria`, fuera del DOM:
    cada acción vuelve a pintar la zona entera, y sin esto el repintado borraba
@@ -23,7 +25,8 @@
 import { esc, icon, emptyState, toast, withBusy, confirmar, gapHtml, scoreHtml, setFieldError } from '../lib/ui.js';
 import {
   persona, cargo, perfil, planDe, guardarPrioridad, estadoPrioridad, borrarPrioridad,
-  rolDeEvaluacion, progresoDe, ronda, CATEGORIAS, NIVEL_ES, iaUrl, pedirSugerencia,
+  rolDeEvaluacion, progresoDe, ronda, CATEGORIAS, NIVEL_ES,
+  iaActiva, sugerenciaIA, iaEnCurso, pedirSugerenciaIA, actualizarSugerenciasIA,
 } from '../lib/almacen.js';
 import { NIVEL_ORDEN } from '../lib/modelo.js';
 import { CORREO_AYUDA } from '../config.js';
@@ -43,6 +46,8 @@ const MAX_CURSOS = 15;
 const SUGERENCIA_LARGA = 200;   // caracteres: por encima se recorta a 4 líneas
 const RE_LINKEDIN = /^https:\/\/(www\.)?linkedin\.com\/learning\//;
 const COPIA = 'Es igual a la sugerencia: adáptala a lo que esta persona va a hacer de verdad.';
+const REVISAR_IA_MS = 60000;   // cada cuánto pregunta si la IA ya terminó, con algo en preparación
+const REVISAR_IA_MAX = 15;      // y cuántas veces por visita: cada pregunta gasta una ejecución del flujo
 
 const activa = (x) => ['70', '20', '10'].some((m) => x[`estado${m}`] !== 'Cancelado');
 const buscarEnLinkedIn = (texto) => `https://www.linkedin.com/learning/search?keywords=${encodeURIComponent(texto)}`;
@@ -66,7 +71,7 @@ function estadoDe(personaId) {
       abiertos: new Map(),      // categoría → <details> de candidatas abierto o no
       guardando: new Set(),     // tarjetas con un guardado en curso
       pendientes: new Map(),    // `${id}:${metodo}` → estado elegido, mientras se guarda
-      ia: new Map(),            // id de tarjeta → { estado: 'cargando'|'listo'|'error', s70, s20, cursos, mensaje }
+      pidiendo: new Set(),      // habilidades con la solicitud a la IA en camino al servidor
     });
   }
   return memoria.get(personaId);
@@ -181,7 +186,7 @@ export function vistaPlan({ sesion, params }) {
     // primer paso esté a la vista.
     const abrir = { pendiente: editable && plan.length === 0 && est.borradores.length === 0 };
     return `
-      ${CATEGORIAS.map((c) => seccionCategoria(c, pf, plan, { editable, lider, est, abrir })).join('')}
+      ${CATEGORIAS.map((c) => seccionCategoria(c, pf, plan, { editable, lider, est, abrir, personaId: p.id })).join('')}
       <div class="btn-group plan-vista__imprimir"><button type="button" class="btn btn--ghost" data-imprimir>Imprimir el plan</button></div>`;
   };
 
@@ -231,21 +236,47 @@ export function vistaPlan({ sesion, params }) {
         }
       };
 
-      // Sugerencia con IA: el estado vive en la memoria de la vista, así que
-      // sobrevive a los repintados mientras n8n responde.
-      const pedirIA = async (id, { foco = true } = {}) => {
-        const x = buscar(id);
-        if (!x || est.ia.get(id)?.estado === 'cargando') return;
-        est.ia.set(id, { estado: 'cargando' });
-        repintar(foco ? () => tarjetaDe(id)?.querySelector('[data-ia]') : null);
-        try {
-          const r = await pedirSugerencia(p.id, x.skill_id);
-          est.ia.set(id, { estado: 'listo', s70: r.sugerencia70, s20: r.sugerencia20, cursos: r.cursos ?? [] });
-        } catch (err) {
-          est.ia.set(id, { estado: 'error', mensaje: err?.message ?? 'No se pudo pedir la sugerencia.' });
-        }
-        if (location.hash === `#/plan/${p.id}`) repintar(foco ? () => tarjetaDe(id)?.querySelector('[data-ia]') : null);
+      // Con algo en preparación, pregunta cada minuto si la IA ya terminó.
+      // Solo repinta si algo cambió, y no pregunta con la pestaña oculta.
+      let reloj = null;
+      let vueltas = 0;
+      const enPreparacion = () => [...planDe(p.id), ...est.borradores].some((x) => iaEnCurso(sugerenciaIA(p.id, x.skill_id)));
+      const programarRevision = () => {
+        if (reloj || !lider || !zona.isConnected || vueltas >= REVISAR_IA_MAX || !enPreparacion()) return;
+        reloj = setTimeout(async () => {
+          reloj = null;
+          if (!zona.isConnected) return;
+          if (document.visibilityState === 'visible') {
+            vueltas += 1;
+            const huella = () => JSON.stringify([...planDe(p.id), ...est.borradores].map((x) => sugerenciaIA(p.id, x.skill_id)));
+            const antes = huella();
+            try {
+              await actualizarSugerenciasIA(p.id);
+              if (zona.isConnected && huella() !== antes) repintar();
+            } catch { /* se intenta otra vez en la próxima vuelta */ }
+          }
+          programarRevision();
+        }, REVISAR_IA_MS);
       };
+
+      // Pedir a la IA solo deja la solicitud en cola: n8n la atiende en unos minutos.
+      const pedirIA = async (id, { foco = true, otra = false } = {}) => {
+        const x = buscar(id);
+        if (!x || est.pidiendo.has(x.skill_id)) return;
+        est.pidiendo.add(x.skill_id);
+        const alBoton = foco ? () => tarjetaDe(id)?.querySelector('[data-ia]') ?? tarjetaDe(id)?.querySelector('h3') : null;
+        repintar(alBoton);
+        try {
+          await pedirSugerenciaIA(p.id, x.skill_id, { otra });
+        } catch (err) {
+          if (err?.codigo !== 'sesion') toast(err?.message ?? 'No se pudo pedir la sugerencia a la IA.', 'error');
+        }
+        est.pidiendo.delete(x.skill_id);
+        if (zona.isConnected) repintar(alBoton);
+        vueltas = 0;   // una solicitud nueva vuelve a vigilar
+        programarRevision();
+      };
+      programarRevision();
 
       const agregarCurso = (card) => {
         const id = card.dataset.prioridad;
@@ -382,8 +413,8 @@ export function vistaPlan({ sesion, params }) {
               estado70: 'Sin empezar', estado20: 'Sin empezar', estado10: 'Sin empezar' });
           }
           repintar(`#${CSS.escape(`pri-${id}-p70`)}`);
-          // Con la IA configurada, la sugerencia se pide sola al agregar.
-          if (iaUrl()) pedirIA(id, { foco: false });
+          // Con la IA activa, la sugerencia se pide sola al agregar (si nunca se pidió).
+          if (iaActiva() && !sugerenciaIA(p.id, sid)) pedirIA(id, { foco: false });
           return;
         }
         if (b.dataset.descartar) {
@@ -412,11 +443,11 @@ export function vistaPlan({ sesion, params }) {
           return;
         }
         if (b.dataset.curso && card) { agregarCurso(card); return; }
-        if (b.dataset.ia !== undefined && card) { pedirIA(card.dataset.prioridad); return; }
+        if (b.dataset.ia !== undefined && card) { pedirIA(card.dataset.prioridad, { otra: b.dataset.ia === 'otra' }); return; }
         if (b.dataset.cursoIa !== undefined && card) {
           const id = card.dataset.prioridad;
           const x = buscar(id);
-          const c = est.ia.get(id)?.cursos?.[Number(b.dataset.cursoIa)];
+          const c = x ? sugerenciaIA(p.id, x.skill_id)?.cursos?.[Number(b.dataset.cursoIa)] : null;
           if (!x || !c || est.guardando.has(id)) return;
           const lista = cursosDe(est, x);
           if (lista.length >= MAX_CURSOS) { toast(`Caben hasta ${MAX_CURSOS} cursos por prioridad.`, 'error'); return; }
@@ -510,7 +541,7 @@ export function vistaPlan({ sesion, params }) {
 
 /* ------------------------------------------------------------------ piezas */
 
-function seccionCategoria(c, pf, plan, { editable, lider, est, abrir }) {
+function seccionCategoria(c, pf, plan, { editable, lider, est, abrir, personaId }) {
   const habs = pf.habilidades.filter((h) => h.tipo === c.key);
   if (!habs.length) return '';
   const delPlan = plan.filter((x) => x.categoria === c.key);
@@ -527,7 +558,7 @@ function seccionCategoria(c, pf, plan, { editable, lider, est, abrir }) {
         <h2 class="section__title" id="${idT}" tabindex="-1">${esc(c.label)}</h2>
         <span class="badge ${guardadas >= MAX_POR_CATEGORIA ? 'badge--info' : 'badge--neutral'}">${guardadas} de ${MAX_POR_CATEGORIA} prioridades</span>
       </div>
-      ${[...delPlan, ...nuevos].map((x) => tarjeta(x, pf, { editable, lider, est })).join('')
+      ${[...delPlan, ...nuevos].map((x) => tarjeta(x, pf, { editable, lider, est, personaId })).join('')
         || `<p class="section__note">${lider ? 'Sin prioridades en esta categoría.' : 'Tu plan no tiene prioridades en esta categoría.'}</p>`}
       ${lista}
     </section>`;
@@ -565,16 +596,14 @@ function candidatas(habs, usadas, categoria, est, abrir) {
     </details>`;
 }
 
-function tarjeta(x, pf, { editable, lider, est }) {
+function tarjeta(x, pf, { editable, lider, est, personaId }) {
   const h = pf.habilidades.find((y) => y.skill_id === x.skill_id) ?? { nombre: x.skill_id, niveles: {} };
-  const ia = est.ia.get(x.id);
-  const sug = !lider ? null
-    : ia?.estado === 'listo' ? { s70: ia.s70, s20: ia.s20, ia: true }
-      : x.nuevo || (!x.sugerencia70 && !x.sugerencia20) ? sugerir(h) : { s70: x.sugerencia70, s20: x.sugerencia20 };
+  const sug = lider ? sugerenciaDeTarjeta(x, h, personaId) : null;
+  const ia = lider ? sugerenciaIA(personaId, x.skill_id) : null;
   const cancelada = !x.nuevo && !activa(x);
   const ocupada = est.guardando.has(x.id);
   const idBase = `pri-${x.id}`;
-  const ctx = { editable, lider, est, idBase, ocupada, skill: h.nombre };
+  const ctx = { editable, lider, est, idBase, ocupada, skill: h.nombre, ia: sug?.ia ? ia : null };
   const sucio = editable && sucia(est, x);
   const desempeno = h.promedio !== null && h.promedio !== undefined ? ` · desempeño ${decimal(h.promedio)}` : '';
   return `
@@ -585,7 +614,7 @@ function tarjeta(x, pf, { editable, lider, est }) {
         <p class="text-sm text-muted">Hoy ${esc(h.nivel_label ?? '—')}, el cargo pide ${esc(h.nivel_esperado_label ?? '—')}${desempeno}${
           lider && h.diagnostico ? ` · <b>${esc(h.diagnostico.titulo)}</b>` : ''}${cancelada ? ' · <span class="badge badge--neutral">Cancelada</span>' : ''}</p>
         ${lider && h.diagnostico ? `<p class="text-sm">${esc(h.diagnostico.texto)}</p>` : ''}
-        ${editable && iaUrl() ? botonIA(x, ia, ocupada) : ''}
+        ${editable && iaActiva() ? botonIA(ia, { ocupada, pidiendo: est.pidiendo.has(x.skill_id), conTexto: Boolean(sug?.ia) }) : ''}
       </header>
       <div class="prioridad__acciones">
         ${METODOS.map(({ m, titulo, nombre, ayuda }) => `
@@ -636,11 +665,10 @@ function bloquePropuesta(x, m, { editable, est, idBase, ocupada }) {
     </div>`;
 }
 
-function bloqueCursos(x, h, { editable, est, ocupada }) {
+function bloqueCursos(x, h, { editable, est, ocupada, ia }) {
   const cursos = cursosDe(est, x);
-  const ia = est.ia.get(x.id);
   const yaEsta = (c) => cursos.some((y) => y.titulo.trim().toLowerCase() === c.titulo.trim().toLowerCase());
-  const propuestos = editable && ia?.estado === 'listo' ? (ia.cursos ?? []).filter((c) => !yaEsta(c)) : [];
+  const propuestos = editable && ia ? (ia.cursos ?? []).filter((c) => !yaEsta(c)) : [];
   const lista = `
     <div class="prioridad__cursos-zona">
       ${propuestos.length ? `
@@ -741,16 +769,41 @@ function sugerir(h) {
   return { s70: meta ? `${s70} ${meta}` : s70, s20 };
 }
 
+/**
+ * Qué sugerencia muestra una tarjeta, para el líder:
+ * - la de la IA, si ya hay texto (lista, o la anterior mientras se prepara
+ *   otra) y es más nueva que lo guardado en la prioridad;
+ * - si no, la guardada con la prioridad;
+ * - si no hay ninguna, la de reglas.
+ */
+function sugerenciaDeTarjeta(x, h, personaId) {
+  const ia = sugerenciaIA(personaId, x.skill_id);
+  const conTexto = ia?.sugerencia70 && ia?.sugerencia20;
+  const guardada = !x.nuevo && (x.sugerencia70 || x.sugerencia20);
+  if (conTexto && (!guardada || (ia.ts_lista ?? 0) > (x.ts_editado ?? 0) || mismoTexto(x.sugerencia70, ia.sugerencia70))) {
+    return { s70: ia.sugerencia70, s20: ia.sugerencia20, ia: true };
+  }
+  if (guardada) return { s70: x.sugerencia70, s20: x.sugerencia20 };
+  return sugerir(h);
+}
+
 /** Botón para pedir (o volver a pedir) la sugerencia a la IA, con su estado. */
-function botonIA(x, ia, ocupada) {
-  const cargando = ia?.estado === 'cargando';
+function botonIA(ia, { ocupada, pidiendo, conTexto }) {
+  const enCurso = iaEnCurso(ia);
+  const error = ia?.estado === 'error';
+  const [texto, tipo] = pidiendo ? ['Pidiendo…', '']
+    : enCurso ? ['En preparación', '']
+      : !ia ? ['Pedir sugerencia a la IA', 'nueva']
+        : ['Pedir otra sugerencia', 'otra'];
+  const estado = pidiendo ? 'Dejando la solicitud a la IA…'
+    : enCurso && conTexto ? 'La IA está preparando otra sugerencia. Mientras tanto ves la anterior.'
+      : enCurso ? 'La IA está preparando la sugerencia: aparece aquí en unos minutos (de lunes a viernes, de 7 a 20 h). Mientras tanto ves una sugerencia básica, y puedes guardar sin esperarla.'
+        : error ? `La IA no pudo sugerir esta vez${ia.error ? `: ${ia.error}` : '.'}`
+          : ia?.estado === 'lista' ? 'Sugerencia de la IA lista: adáptala en la propuesta.' : '';
+  const quieto = pidiendo || enCurso || ocupada;
   return `
     <div class="prioridad__ia">
-      <button type="button" class="btn btn--secondary btn--sm" data-ia${cargando || ocupada ? ' disabled' : ''}${cargando ? ' aria-busy="true"' : ''}>
-        ${cargando ? 'Pidiendo sugerencia…' : ia?.estado === 'listo' ? 'Pedir otra sugerencia' : 'Sugerir con IA'}</button>
-      <span class="text-sm ${ia?.estado === 'error' ? 'texto-peligro' : 'text-muted'}" role="status">${
-        cargando ? 'La IA está leyendo niveles, notas y comentarios. Tarda unos segundos.'
-          : ia?.estado === 'error' ? esc(ia.mensaje)
-            : ia?.estado === 'listo' ? 'Sugerencia lista: adáptala en la propuesta.' : ''}</span>
+      <button type="button" class="btn btn--secondary btn--sm" data-ia="${tipo}"${quieto ? ' disabled' : ''}${pidiendo || enCurso ? ' aria-busy="true"' : ''}>${texto}</button>
+      <span class="text-sm ${error ? 'texto-peligro' : 'text-muted'}" role="status">${esc(estado)}</span>
     </div>`;
 }
