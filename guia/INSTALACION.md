@@ -172,7 +172,7 @@ n8n entra al flujo con una clave propia, no con la sesión de una persona.
 1. Genera una clave larga y cópiala al portapapeles. En PowerShell:
 
    ```powershell
-   [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(36)) | Set-Clipboard
+   $b = New-Object byte[] 36; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
    ```
 
 2. En el Excel de datos, hoja `Config`, pégala en el valor de `ia_clave`. Si la fila no existe, agrégala con la clave `ia_clave`. El portal nunca la muestra ni deja cambiarla.
