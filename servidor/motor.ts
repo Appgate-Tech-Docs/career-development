@@ -719,7 +719,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     .map((n) => [texto(n.persona_id), texto(n.skill_id), texto(n.nivel)]);
 
   // Cargos y habilidades: los de las personas visibles; todo para quien administra.
-  const vigentes = new Set(ctx.filas('Habilidades').filter(habilidadVigente).map((h) => texto(h.id)));
+  const vigentes = new Set(ctx.filas('Habilidades').filter((h) => habilidadVigente(h)).map((h) => texto(h.id)));
   const cargosVistos = new Set(personasSalida.map((p) => texto(p.cargo_id)).filter(Boolean));
   const cargos = ctx.filas('Cargos')
     .filter((c) => admin || cargosVistos.has(texto(c.id)))
@@ -797,7 +797,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     respuesta.ia_activa = iaActiva(ctx);
     respuesta.sugerencias_ia = ctx.filas('SugerenciasIA')
       .filter((x) => texto(x.ronda_id) === ronda && (admin || misReportesIds.has(texto(x.persona_id))))
-      .map(salidaSugerencia);
+      .map((x) => salidaSugerencia(x));
   }
   // Quien lidera elige el par de cada reporte entre la gente activa de la
   // empresa: llega solo el nombre y el área, nada más.
@@ -845,7 +845,7 @@ interface EstadoEvaluacion {
 /** Habilidades vigentes del cargo de una persona. */
 function habilidadesDelCargo(ctx: Contexto, p: Fila): Set<string> {
   const cargoId = texto(p.cargo_id);
-  const vigentes = new Set(ctx.filas('Habilidades').filter(habilidadVigente).map((h) => texto(h.id)));
+  const vigentes = new Set(ctx.filas('Habilidades').filter((h) => habilidadVigente(h)).map((h) => texto(h.id)));
   return new Set(ctx.filas('CargoHabilidades')
     .filter((x) => texto(x.cargo_id) === cargoId && NIVELES.indexOf(texto(x.nivel_esperado)) >= 0 && vigentes.has(texto(x.skill_id)))
     .map((x) => texto(x.skill_id)));
@@ -1575,6 +1575,8 @@ function sugerenciaDe(ctx: Contexto, ronda: string, personaId: string, skillId: 
     && texto(x.skill_id) === skillId) ?? null;
 }
 
+// Se llama siempre con una flecha, nunca como `.map(salidaSugerencia)`: dentro
+// de Excel, una función propia pasada por nombre llega como promesa y sale `{}`.
 function salidaSugerencia(x: Fila): { [k: string]: unknown } {
   let cursos: unknown = [];
   try { cursos = JSON.parse(texto(x.cursos) || '[]') as unknown; } catch { cursos = []; }
@@ -1701,7 +1703,7 @@ function sugerenciasIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): 
     ok: true,
     sugerencias: ctx.filas('SugerenciasIA')
       .filter((x) => texto(x.ronda_id) === ronda && texto(x.persona_id) === personaId)
-      .map(salidaSugerencia),
+      .map((x) => salidaSugerencia(x)),
   };
 }
 
