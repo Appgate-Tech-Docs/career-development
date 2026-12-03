@@ -22,6 +22,37 @@
 let framework = null;
 let cargando = null;
 
+/* -------------------------------------------------------------------------
+   Lo que la administración cambia en Fórmulas
+   -------------------------------------------------------------------------
+   Si el modelo no trae la clave o trae algo inválido, vale lo del V6.
+   ------------------------------------------------------------------------- */
+
+const enRango = (v, min, max) => (Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max ? Number(v) : null);
+
+/** Bajo esta nota el comentario es obligatorio y el desempeño se considera bajo. */
+export function notaBaja() {
+  return enRango(framework?.modelo?.nota_con_comentario, 1, 5) ?? 3;
+}
+
+/** Cortes de la matriz de talento: bajo < medio <= medio < alto <= alto. */
+export function cortesMatriz() {
+  const c = framework?.modelo?.cortes_matriz ?? {};
+  const medio = enRango(c.medio, 1, 5) ?? 3;
+  const alto = enRango(c.alto, 1, 5) ?? 4;
+  return alto > medio ? { medio, alto } : { medio: 3, alto: 4 };
+}
+
+/** Cuánto pesan las habilidades blandas y las técnicas en el potencial. */
+export function pesosPotencial() {
+  const p = framework?.modelo?.pesos_potencial ?? {};
+  const soft = enRango(p['Soft Skill'], 0, 1);
+  const hard = enRango(p['Hard Skill'], 0, 1);
+  return soft !== null && hard !== null && soft + hard > 0
+    ? { 'Soft Skill': soft, 'Hard Skill': hard }
+    : { 'Soft Skill': 0.5, 'Hard Skill': 0.5 };
+}
+
 /** Carga (y memoriza) el framework. Idempotente y seguro de llamar en paralelo. */
 export async function cargarFramework() {
   if (framework) return framework;

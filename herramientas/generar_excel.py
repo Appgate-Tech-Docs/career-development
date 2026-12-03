@@ -88,9 +88,12 @@ RONDA_ID = "R2026-1"
 TS_BASE = 1767225600000  # 2026-01-01T00:00:00Z: los datos de prueba llevan esta marca
 
 # Reglas del modelo V6 (guia/MODELO-V6.md). Viajan al navegador en `inicio`.
+# Deben coincidir con MODELO_V6 de servidor/motor.ts: es la base de Fórmulas.
 MODELO = {
     "pesos_evaluador": {"Employee": 1, "Leader": 1, "Peer": 1},
     "pesos_categoria": {"Funcion": 0.5, "Soft Skill": 0.25, "Hard Skill": 0.25},
+    # Potencial de la 9-box = blandas y técnicas 50/50 (decisión de HR, 26-11-2026).
+    "pesos_potencial": {"Soft Skill": 0.5, "Hard Skill": 0.5},
     "valor_nivel": {"Basic": 40, "Intermediate": 70, "Advanced": 85, "Expert": 100},
     "bandas_total": [
         {"nivel": "Basic", "min": 40, "max": 60},

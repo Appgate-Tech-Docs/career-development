@@ -266,3 +266,12 @@ ul.audit { margin: 0; padding: 0; list-style: none; }
 #t-resultado:focus { outline: none; }
 #t-resultado:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
 @media (prefers-reduced-motion: reduce) { .importar__zona { transition: none; } }
+
+/* Fórmulas ---------------------------------------------------------------- */
+.formulas { display: grid; gap: var(--space-md); grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); margin-top: var(--space-md); }
+.formula { display: flex; flex-direction: column; gap: var(--space-xs); }
+.formula__cabeza { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); flex-wrap: wrap; }
+.formula__cabeza .card__title { margin: 0; }
+.formula__usa { margin: 0; }
+.formula .table-wrap { margin-top: var(--space-2xs); }
+.formula__acciones { display: flex; gap: var(--space-xs); flex-wrap: wrap; margin-top: auto; padding-top: var(--space-xs); }

@@ -583,6 +583,7 @@ const TAREAS_ADMIN = [
   ['Cubrir a un líder que se fue', 'Administración › Equipos → «Editar» el equipo → elige el líder interino. Al quitarlo, el acceso vuelve al titular.', '#/admin/equipos'],
   ['Cerrar la ronda', 'Administración › Ronda y ajustes → «Cerrar la ronda». Antes te dice cuántas evaluaciones faltan.', '#/admin/ronda'],
   ['Empezar una ronda nueva', 'Administración › Ronda y ajustes → «Empezar una ronda nueva». Las evaluaciones anteriores quedan en el Excel.', '#/admin/ronda'],
+  ['Cambiar un peso o un corte del modelo', 'Administración › Fórmulas → «Cambiar» en la fórmula. Recalcula al instante los resultados de todas las personas, también los de rondas cerradas. Pide motivo, queda en Auditoría y se deshace con «Volver al valor del V6».', '#/admin/formulas'],
   ['Saber quién cambió algo', 'Administración › Auditoría, o «Historial» en la fila de una persona, equipo o cargo.', '#/admin/auditoria'],
 ];
 

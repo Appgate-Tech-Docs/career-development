@@ -614,3 +614,46 @@ test('main crea la tabla SugerenciasIA si el libro no la tiene', () => {
   assert.ok(sin.SugerenciasIA, 'no creó la tabla');
   assert.equal(sin.SugerenciasIA.columnas[0], 'id');
 });
+
+/* --------------------------------------------------------------- fórmulas */
+
+test('fórmulas: solo el admin, validadas, con motivo, auditadas y la nota baja manda en el servidor', () => {
+  const lider = entrarComo('rocio.tamayo@example.com');
+  const admin = entrarComo('fabian.otero@example.com');
+  const m = (datos, t = admin) => r('admin.modelo', datos, t);
+
+  assert.equal(m({ clave: 'nota_con_comentario', valor: 2, motivo: 'x' }, lider).error.codigo, 'permiso');
+  assert.equal(m({ clave: 'nota_con_comentario', valor: 2 }).error.codigo, 'datos', 'sin motivo no');
+  assert.equal(m({ clave: 'no_existe', valor: 1, motivo: 'x' }).error.codigo, 'datos');
+  assert.equal(m({ clave: 'pesos_categoria', valor: { Funcion: 0.5, 'Soft Skill': 0.3, 'Hard Skill': 0.3 }, motivo: 'x' }).error.codigo, 'datos', 'deben sumar 100 %');
+  assert.equal(m({ clave: 'valor_nivel', valor: { Basic: 40, Intermediate: 30, Advanced: 85, Expert: 100 }, motivo: 'x' }).error.codigo, 'datos', 'crecientes');
+  assert.equal(m({ clave: 'cortes_matriz', valor: { medio: 4, alto: 3 }, motivo: 'x' }).error.codigo, 'datos');
+  assert.equal(m({ clave: 'bandas_puntaje', valor: [1, 2], motivo: 'x' }).error.codigo, 'datos', 'todos los escalones');
+
+  // Sin cambio no se audita nada.
+  assert.equal(m({ clave: 'cortes_matriz', valor: { medio: 3, alto: 4 }, motivo: 'igual' }).cambios, 0);
+
+  const d0 = r('inicio', {}, admin);
+  assert.deepEqual(d0.administracion.modelo_v6.cortes_matriz, { medio: 3, alto: 4 });
+  assert.deepEqual(d0.modelo.pesos_potencial, { 'Soft Skill': 0.5, 'Hard Skill': 0.5 }, 'lo que el libro no trae vale lo del V6');
+
+  assert.equal(m({ clave: 'bandas_total', valor: [40, 65, 80, 95], motivo: 'HR' }).ok, true);
+  assert.deepEqual(r('inicio', {}, admin).modelo.bandas_total.map((b) => [b.min, b.max]), [[40, 64], [65, 79], [80, 94], [95, 100]]);
+
+  // La nota baja la cumple también el servidor.
+  assert.equal(m({ clave: 'nota_con_comentario', valor: '2,5', motivo: 'Decisión de HR' }).ok, true);
+  const [sid] = skillsDe(r('inicio', {}, lider), 'marcela-duarte');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 2.7 } }, lider).ok, true, '2,7 ya no pide comentario');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 2.4 } }, lider).error.codigo, 'comentario');
+
+  const a = r('admin.auditoria', { filtros: { entidad: 'modelo' } }, admin);
+  const filas = (a.eventos ?? a.filas ?? []).filter((e) => (e.entidad_id ?? e[0]) !== undefined);
+  assert.ok(JSON.stringify(a).includes('editar-formula'), 'queda en la auditoría');
+  assert.ok(filas.length >= 2 || JSON.stringify(a).includes('Decisión de HR'));
+
+  // Volver al V6.
+  assert.equal(m({ clave: 'nota_con_comentario', restablecer: true, motivo: 'fin de la prueba' }).ok, true);
+  assert.equal(m({ clave: 'bandas_total', restablecer: true, motivo: 'fin de la prueba' }).ok, true);
+  assert.equal(r('inicio', {}, admin).modelo.nota_con_comentario, 3);
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 2.7 } }, lider).error.codigo, 'comentario');
+});

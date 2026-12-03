@@ -61,15 +61,33 @@ En Power Automate, crea un **Flujo de nube instantáneo** y elige como disparado
 
   Si la acción del paso 3.2 quedó con otro nombre, ajusta `Ejecutar_script` en la expresión.
 
-### 3.4 Condición: ¿hay correo que enviar?
+### 3.4 Condición: ¿hay código que enviar?
 
 - La condición es `outputs('Salida')?['correo']` **no es igual a** `null`. Escribe `null` como expresión, no como texto.
-- **En la rama Sí**, agrega la acción Office 365 Outlook → **Enviar un correo electrónico desde un buzón compartido (V2)**, o **Enviar un correo electrónico (V2)** si no hay buzón compartido:
-  - **Para:** `outputs('Salida')?['correo']?['para']`
-  - **Asunto:** `outputs('Salida')?['correo']?['asunto']`
-  - **Cuerpo:** `outputs('Salida')?['correo']?['html']`
-  - Activa **Entradas seguras** en esta acción.
 - La rama No queda vacía.
+
+El código puede llegar por correo o por Teams. El script prepara los dos textos en cada envío; el flujo decide cuál manda.
+
+**Por correo.** En la rama Sí, agrega Office 365 Outlook → **Enviar un correo electrónico desde un buzón compartido (V2)**, o **Enviar un correo electrónico (V2)** si no hay buzón compartido:
+
+- **Para:** `outputs('Salida')?['correo']?['para']`
+- **Asunto:** `outputs('Salida')?['correo']?['asunto']`
+- **Cuerpo:** `outputs('Salida')?['correo']?['html']`
+- Activa **Entradas seguras** en esta acción.
+
+**Por Teams, con el correo de respaldo.** Si el flujo ya existe con el correo, se cambia así:
+
+1. En la rama Sí, **antes** de la acción de correo, agrega Microsoft Teams → **Publicar mensaje en un chat o canal** y ponle el nombre `Enviar por Teams`:
+   - **Publicar como:** Flow bot
+   - **Publicar en:** Chat con el bot de flujo
+   - **Destinatario:** `outputs('Salida')?['correo']?['para']`
+   - **Mensaje:** `outputs('Salida')?['correo']?['teams']`
+   - En los tres puntos › **Configuración**, activa **Entradas seguras** y **Salidas seguras**: el mensaje lleva el código.
+2. En la acción de correo, abre los tres puntos › **Configurar ejecución después de** y marca solo **ha fallado** y **ha agotado el tiempo de espera** de `Enviar por Teams`. Así el correo sale solo si Teams no pudo, por ejemplo a quien no tiene Teams.
+3. Guarda y prueba con tu correo: el código llega en un chat con **Power Automate** dentro de Teams.
+4. En `docs/config.js`, cambia `CANAL_CODIGO` a `'teams'` y publica. Solo cambia los textos de la pantalla de ingreso.
+
+Para volver al correo: elimina `Enviar por Teams` (la acción de correo vuelve a correr siempre) y deja `CANAL_CODIGO` en `'correo'`.
 
 ### 3.5 Acción: Respuesta (Response)
 
@@ -147,7 +165,7 @@ Qué conviene comprobar:
    python herramientas/generar_excel.py "ruta/al/Career Development Tool V6.xlsx"
    ```
 
-   El generador lista las habilidades que un cargo pide y el catálogo no tiene (hoy, seis del cargo HR Business Partner): esas no se cargan hasta que HR las defina.
+   El generador lista las habilidades que un cargo pide y el catálogo no tiene: esas no se cargan.
 2. Carga las hojas `Equipos`, `Personas` y `Administradores`, o créalas desde Administración.
    - Los `id` deben ser estables: no cambian cuando alguien cambia de nombre.
    - Los correos deben ser los corporativos.

@@ -29,7 +29,7 @@
 
 import {
   sembrarModelo, puntajePonderado, perfilDeNiveles, totalGeneral,
-  brechaHabilidad, ordenarPorPrioridad, valorNivel, nivelDeValor,
+  brechaHabilidad, ordenarPorPrioridad, valorNivel, nivelDeValor, notaBaja, cortesMatriz, pesosPotencial,
 } from './modelo.js';
 import { llamar, guardarToken, olvidarToken, tokenGuardado } from './api.js';
 
@@ -57,8 +57,27 @@ export const ROLES = {
 /** A menos de estos puntos del borde de banda, el nivel se considera inestable. */
 const MARGEN_ALERTA = 3;
 
-/** Bajo esta nota el comentario es obligatorio (guia/MODELO-V6.md). */
-export const NOTA_CON_COMENTARIO = 3;
+/** Bajo esta nota el comentario es obligatorio (guia/MODELO-V6.md). Se cambia en Fórmulas. */
+export const notaConComentario = () => notaBaja();
+
+const pct = (v) => `${String(Math.round(v * 1000) / 10).replace('.', ',')} %`;
+
+/** Los pesos de categoría dichos en una frase, con los valores vigentes. */
+export function describirPesos() {
+  const p = datos?.modelo?.pesos_categoria ?? {};
+  const [f, s, h] = ['Funcion', 'Soft Skill', 'Hard Skill'].map((k) => Number(p[k]) || 0);
+  const t = f + s + h || 1;
+  return s === h
+    ? `funciones al ${pct(f / t)} y cada tipo de habilidad al ${pct(s / t)}`
+    : `funciones al ${pct(f / t)}, soft skills al ${pct(s / t)} y hard skills al ${pct(h / t)}`;
+}
+
+/** Si los tres evaluadores pesan lo mismo (así viene del V6). */
+export function evaluadoresIguales() {
+  const p = datos?.modelo?.pesos_evaluador ?? {};
+  const v = ['Employee', 'Leader', 'Peer'].map((k) => Number(p[k]) || 0);
+  return v.every((x) => Math.abs(x - v[0]) < 1e-9);
+}
 
 /* -------------------------------------------------------------------------
    Carga
@@ -414,7 +433,7 @@ export const DIAGNOSTICOS = {
 function diagnosticar(escalones, desempeno) {
   if (escalones === null || escalones === undefined || desempeno === null || desempeno === undefined) return null;
   const nivel = escalones < 0 ? 'debajo' : escalones === 0 ? 'igual' : 'encima';
-  const clave = `${nivel}-${desempeno < NOTA_CON_COMENTARIO ? 'bajo' : 'bueno'}`;
+  const clave = `${nivel}-${desempeno < notaBaja() ? 'bajo' : 'bueno'}`;
   return { clave, ...DIAGNOSTICOS[clave] };
 }
 
@@ -474,17 +493,23 @@ export const MATRIZ = {
 /** Número del cuadrante (1 a 9), el mismo de la columna CUADRANTE del Excel. */
 export const numeroCuadrante = (clave) => Object.keys(MATRIZ).indexOf(clave) + 1;
 
-const corteMatriz = (v) => (v === null || v === undefined ? null : v >= 4 ? 3 : v >= 3 ? 2 : 1);
+function corteMatriz(v) {
+  if (v === null || v === undefined) return null;
+  const { medio, alto } = cortesMatriz();
+  return v >= alto ? 3 : v >= medio ? 2 : 1;
+}
 
 function ubicarEnMatriz(promedioCategoria) {
   const desempeno = promedioCategoria.Funcion ?? null;
   const soft = promedioCategoria['Soft Skill'];
   const hard = promedioCategoria['Hard Skill'];
-  const partes = [soft, hard].filter((v) => v !== null && v !== undefined);
-  // Soft y hard pesan lo mismo (25/25), así que el promedio de las dos ES el
-  // ponderado. Si falta una, el potencial se calcula con la que hay y la
-  // pantalla ya avisa que falta una categoría.
-  const potencial = partes.length ? redondear(partes.reduce((a, v) => a + v, 0) / partes.length) : null;
+  // Potencial = blandas y técnicas con los pesos de Fórmulas (50/50 en el V6).
+  // Si falta una, se calcula con la que hay y la pantalla ya avisa que falta
+  // una categoría.
+  const pesos = pesosPotencial();
+  const partes = [[soft, pesos['Soft Skill']], [hard, pesos['Hard Skill']]].filter(([v, w]) => v !== null && v !== undefined && w > 0);
+  const total = partes.reduce((a, [, w]) => a + w, 0);
+  const potencial = partes.length ? redondear(partes.reduce((a, [v, w]) => a + v * w, 0) / total) : null;
   const x = corteMatriz(desempeno);
   const y = corteMatriz(potencial);
   if (!x || !y) return null;
@@ -577,7 +602,7 @@ export function estadoEvaluacion(evaluadoId, rol) {
   const valida = (r) => {
     const n = Number(String(r?.puntaje ?? '').replace(',', '.'));
     if (!Number.isFinite(n) || n < 1 || n > 5 || Math.abs(Math.round(n * 10) / 10 - n) >= 1e-9) return false;
-    return n >= NOTA_CON_COMENTARIO || Boolean(String(r.comentario ?? '').trim());
+    return n >= notaBaja() || Boolean(String(r.comentario ?? '').trim());
   };
   let respondidas = 0;
   try {
@@ -903,6 +928,13 @@ function admin(accion, datosAccion) {
   fila = tarea.catch(() => {});
   return tarea;
 }
+
+/** El modelo con que se calcula ahora (V6 + lo cambiado en Fórmulas). */
+export const modeloVigente = () => datos?.modelo ?? {};
+
+/** Cambia una fórmula del modelo, o la vuelve al valor del V6 con `restablecer`. */
+export const cambiarFormula = (clave, valor, motivo, { restablecer = false } = {}) =>
+  admin('admin.modelo', { clave, valor, motivo, restablecer });
 
 export const actualizar = (entidad, id, cambios, motivo = '') =>
   admin('admin.actualizar', { entidad, id, cambios, motivo });

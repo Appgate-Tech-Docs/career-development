@@ -21,7 +21,7 @@ import {
   fmtNum, deHtml, interinoHtml,
 } from '../lib/ui.js';
 import {
-  perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion,
+  perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion, describirPesos, evaluadoresIguales,
   matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion,
   reportesDirectos, esInterino, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
@@ -473,8 +473,8 @@ function bloqueResultado(pf, { conDesempeno }) {
               <span class="score-total__escala">de 5</span>
               ${conceptoEs(pf.desempeno) ? `<span class="badge badge--neutral">${esc(conceptoEs(pf.desempeno))}</span>` : ''}
             </div>
-            <p class="score-total__cumple">Promedio de las notas de los tres evaluadores, con
-              funciones al 50 % y cada tipo de habilidad al 25 %.</p>
+            <p class="score-total__cumple">Promedio de las notas de los tres evaluadores${evaluadoresIguales() ? '' : ', cada uno con su peso'}, con
+              ${esc(describirPesos())}.</p>
           </div>
         </div>` : ''}
       </div>
@@ -682,7 +682,7 @@ function tablaEvaluadores(pf, { lider = false, ajeno = false, comentarios = fals
       <div class="section__head">
         <h2 class="section__title" id="t-detalle">Habilidad por habilidad</h2>
       </div>
-      <p class="section__note">Notas de desempeño de 1 a 5. Los tres evaluadores pesan lo mismo.</p>
+      <p class="section__note">Notas de desempeño de 1 a 5. ${evaluadoresIguales() ? 'Los tres evaluadores pesan lo mismo.' : 'Cada evaluador tiene su propio peso.'}</p>
       <div class="table-wrap table-wrap--sticky">
         <table class="table">
           <caption class="sr-only">

@@ -19,3 +19,8 @@ export const API_URL = 'https://defaultb93e809a49c54a0fa60682b846acc3.0d.environ
 /* Adónde escribe quien tiene una duda. Aparece en la Ayuda, en el manual y en
    los mensajes de «avisa al equipo de Personas». */
 export const CORREO_AYUDA = 'hr.latam@appgate.com';
+
+/* Por dónde llega el código de ingreso: 'correo' o 'teams'. Cambia solo los
+   textos de la pantalla de ingreso: quien envía es el flujo (paso 3.4 de
+   guia/INSTALACION.md), así que se cambian los dos juntos. */
+export const CANAL_CODIGO = 'correo';

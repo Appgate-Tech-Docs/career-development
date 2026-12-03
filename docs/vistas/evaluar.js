@@ -16,7 +16,7 @@ import { esc, icon, emptyState, toast } from '../lib/ui.js';
 import { startWizard } from '../lib/wizard.js';
 import {
   persona, cargo, skill, rolDeEvaluacion, guardarEvaluacion, pendientes, ronda,
-  respuestasEnviadas, nivelacionDe, guardarNivelacion, progresoDe, NOTA_CON_COMENTARIO,
+  respuestasEnviadas, nivelacionDe, guardarNivelacion, progresoDe, notaConComentario,
 } from '../lib/almacen.js';
 import { ir } from '../lib/ruteo.js';
 
@@ -159,7 +159,7 @@ export function vistaEvaluar({ sesion, params }) {
         respuestasIniciales: iniciales,
         origenRespuestas: origen,
         modo: 'nota',
-        notaConComentario: NOTA_CON_COMENTARIO,
+        notaConComentario: notaConComentario(),
         // El nivel asignado es la referencia de quien califica. El par no lo
         // recibe del servidor, así que para él no aparece.
         nivelesAsignados: rol === 'Peer' ? null : nivelacionDe(evaluado.id),

@@ -7,7 +7,7 @@
  * reinvented per file.
  */
 
-import { conceptoEs } from './modelo.js';
+import { conceptoEs, cortesMatriz } from './modelo.js';
 
 /* -------------------------------------------------------------------------
    Escaping
@@ -313,8 +313,9 @@ export const SCORE_MAX = 5;
 /** Threshold bands. Kept here so every page agrees on what "low" means. */
 export function scoreLevel(value) {
   if (value === null || value === undefined || Number.isNaN(value)) return 'none';
-  if (value < 3) return 'low';
-  if (value < 4) return 'mid';
+  const { medio, alto } = cortesMatriz();
+  if (value < medio) return 'low';
+  if (value < alto) return 'mid';
   return 'high';
 }
 

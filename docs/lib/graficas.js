@@ -21,7 +21,8 @@
    ========================================================================= */
 
 import { esc, icon, sincronizarScrollables } from './ui.js';
-import { NIVEL_ES, CATEGORIAS, EJE_MATRIZ, MATRIZ, numeroCuadrante } from './almacen.js';
+import { NIVEL_ES, CATEGORIAS, EJE_MATRIZ, MATRIZ, numeroCuadrante, describirPesos, valorNivel } from './almacen.js';
+import { cortesMatriz, pesosPotencial } from './modelo.js';
 
 const MIRADAS = [
   { key: 'employee', label: 'Autoevaluación', forma: 'circulo' },
@@ -63,8 +64,23 @@ function tituloEje(texto, { clase = '', flecha = 'arrowRight' } = {}) {
   return `<span class="grafica__eje-titulo ${clase}" aria-hidden="true">${esc(texto)}${icon(flecha)}</span>`;
 }
 
-/** Los cortes de la matriz, iguales para potencial y desempeño. */
-const RANGO_MATRIZ = { 1: 'menos de 3', 2: '3 a 3,9', 3: '4 o más' };
+/** Cómo se arma el potencial, con los pesos vigentes. */
+function describirPotencial() {
+  const p = pesosPotencial();
+  const s = p['Soft Skill'], h = p['Hard Skill'];
+  if (Math.abs(s - h) < 1e-9) return 'promedio de hard y soft skills';
+  const pct = (v) => `${String(Math.round((v / (s + h)) * 1000) / 10).replace('.', ',')} %`;
+  return `soft skills al ${pct(s)} y hard skills al ${pct(h)}`;
+}
+
+/** Los cortes de la matriz, iguales para potencial y desempeño (se cambian en Fórmulas). */
+function rangoMatriz(eje) {
+  const { medio, alto } = cortesMatriz();
+  const n = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+  if (eje === 1) return `menos de ${n(medio)}`;
+  if (eje === 2) return `${n(medio)} a ${n(alto - 0.1)}`;
+  return `${n(alto)} o más`;
+}
 
 function contenedor({ id, titulo, etiquetadoPor = null, subtitulo, leyenda = '', cuerpo, aviso = '', tabla, marcas = true }) {
   const nombre = etiquetadoPor ?? `${id}-t`;
@@ -261,7 +277,7 @@ export function graficaContraEsperado(observado, esperado, { id = 'g-esperado', 
     id,
     titulo: 'Cada categoría contra lo que el cargo espera',
     etiquetadoPor,
-    subtitulo: 'Hoy / lo que el cargo espera, de 40 (Básico) a 100, con los cortes de nivel del instrumento. En el total, las funciones pesan 50 % y hard y soft skills, 25 % cada una.',
+    subtitulo: `Hoy / lo que el cargo espera, de ${valorNivel('Basic') ?? 40} (Básico) a 100, con los cortes de nivel del instrumento. En el total pesan ${esc(describirPesos())}.`,
     leyenda,
     cuerpo: `<div class="bala">${filas}${eje}</div>`,
     tabla,
@@ -421,11 +437,11 @@ export function graficaMatriz(grupo, { id = 'g-matriz', resaltar = null, enlazar
       <table class="matriz__tabla">
         <caption class="sr-only">${esc(titulo)}: potencial en las filas (de alto a bajo), desempeño en las columnas (de bajo a alto).</caption>
         <thead>
-          <tr><td class="matriz__esquina"></td>${[1, 2, 3].map((x) => `<th scope="col"><span class="sr-only">Desempeño </span>${EJE_MATRIZ[x]}<span class="matriz__rango">${RANGO_MATRIZ[x]}</span></th>`).join('')}</tr>
+          <tr><td class="matriz__esquina"></td>${[1, 2, 3].map((x) => `<th scope="col"><span class="sr-only">Desempeño </span>${EJE_MATRIZ[x]}<span class="matriz__rango">${rangoMatriz(x)}</span></th>`).join('')}</tr>
         </thead>
         <tbody>
           ${[3, 2, 1].map((y) => `
-            <tr><th scope="row"><span class="sr-only">Potencial </span>${EJE_MATRIZ[y]}<span class="matriz__rango">${RANGO_MATRIZ[y]}</span></th>${[1, 2, 3].map((x) => celda(y, x)).join('')}</tr>`).join('')}
+            <tr><th scope="row"><span class="sr-only">Potencial </span>${EJE_MATRIZ[y]}<span class="matriz__rango">${rangoMatriz(y)}</span></th>${[1, 2, 3].map((x) => celda(y, x)).join('')}</tr>`).join('')}
         </tbody>
       </table>
       ${tituloEje('Desempeño', { clase: 'matriz__eje-x' })}
@@ -465,8 +481,8 @@ export function graficaMatriz(grupo, { id = 'g-matriz', resaltar = null, enlazar
     id,
     titulo,
     etiquetadoPor,
-    subtitulo: 'Desempeño: funciones del rol. Potencial: promedio de hard y soft skills. '
-      + 'Ambos de 1 a 5, cortados en bajo (menos de 3), medio (3 a 3,9) y alto (4 o más).',
+    subtitulo: `Desempeño: funciones del rol. Potencial: ${esc(describirPotencial())}. `
+      + `Ambos de 1 a 5, cortados en bajo (${rangoMatriz(1)}), medio (${rangoMatriz(2)}) y alto (${rangoMatriz(3)}).`,
     cuerpo,
     aviso,
     tabla,

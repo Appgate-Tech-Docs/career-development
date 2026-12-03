@@ -76,7 +76,7 @@ import { vistaCatalogo } from './vistas/catalogo.js';
 import { vistaOrganizacion } from './vistas/organizacion.js';
 import {
   vistaAdminPersonas, vistaAdminEquipos, vistaAdminCargos, vistaAdminPares,
-  vistaAdminAuditoria, vistaAdminRonda,
+  vistaAdminAuditoria, vistaAdminRonda, vistaAdminFormulas,
 } from './vistas/admin.js';
 
 const el = (id) => document.getElementById(id);
@@ -101,6 +101,7 @@ ruta('#/admin/cargos', vistaAdminCargos, { rol: 'admin' });
 ruta('#/admin/pares', vistaAdminPares, { rol: 'admin' });
 ruta('#/admin/auditoria', vistaAdminAuditoria, { rol: 'admin' });
 ruta('#/admin/ronda', vistaAdminRonda, { rol: 'admin' });
+ruta('#/admin/formulas', vistaAdminFormulas, { rol: 'admin' });
 ruta('#/admin/importar', vistaImportar, { rol: 'admin' });
 // El manual se abre con o sin sesión: quien todavía no entra también puede tener dudas.
 ruta('#/ayuda', vistaAyuda, { abierta: true });

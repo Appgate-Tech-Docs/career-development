@@ -39,7 +39,8 @@ interface Fuente {
   actualizarCelda(tabla: string, fila: number, columna: number, valor: Valor): void;
 }
 
-interface Correo { para: string; asunto: string; html: string; }
+// `teams` es el mismo aviso para un chat de Teams (admite <p> y <b>, no estilos).
+interface Correo { para: string; asunto: string; html: string; teams: string; }
 
 interface Salida {
   respuesta: Respuesta;
@@ -346,6 +347,7 @@ function despachar(ctx: Contexto, p: Peticion): Salida {
     if (!u.admin) fallar('permiso', 'Esta acción es solo para administradores.');
     switch (accion) {
       case 'admin.actualizar': return sinCorreo(adminActualizar(ctx, u, d));
+      case 'admin.modelo': return sinCorreo(adminModelo(ctx, u, d));
       case 'admin.crear': return sinCorreo(adminCrear(ctx, u, d));
       case 'admin.cargoHabilidad': return sinCorreo(adminCargoHabilidad(ctx, u, d));
       case 'admin.par': return sinCorreo(adminPar(ctx, u, d));
@@ -462,6 +464,8 @@ function solicitarCodigo(ctx: Contexto, d: { [k: string]: unknown }): Salida {
         + `<p>Tu código para entrar a ${escaparHtml(herramienta)} es</p>`
         + `<p style="font-size:28px;font-weight:700;letter-spacing:4px;font-family:monospace">${codigo}</p>`
         + `<p>Vale ${minutos} minutos y sirve una sola vez. Si no lo pediste, ignora este correo: nadie puede entrar sin él.</p>`,
+      teams: `<p>Hola, ${escaparHtml(texto(p.nombre).split(' ')[0])}: tu código para entrar a ${escaparHtml(herramienta)} es <b>${codigo}</b>.</p>`
+        + `<p>Vale ${minutos} minutos y sirve una sola vez. Si no lo pediste, ignora este mensaje: nadie puede entrar sin él.</p>`,
     },
   };
 }
@@ -753,10 +757,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
       return s;
     });
 
-  const modelo: { [k: string]: unknown } = {};
-  for (const m of ctx.filas('Modelo')) {
-    try { modelo[texto(m.clave)] = JSON.parse(texto(m.valor_json)) as unknown; } catch { /* clave mal escrita: se ignora */ }
-  }
+  const modelo = modeloDe(ctx);
 
   const roles: string[] = [];
   if (texto(u.fila.cargo_id) && cargoVigente(ctx, texto(u.fila.cargo_id), admin)) roles.push('colaborador');
@@ -818,6 +819,8 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
         nota: texto(c.nota),
         ...(CONFIG_SECRETA.indexOf(texto(c.clave)) >= 0 ? { secreta: true } : {}),
       })),
+      // Para «Volver al valor del V6» en Fórmulas.
+      modelo_v6: MODELO_V6,
     };
   }
   return respuesta;
@@ -949,7 +952,6 @@ function guardarNivelacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
    ------------------------------------------------------------------------- */
 
 const ROL_POR_RELACION: { [r: string]: string } = { yo: 'Employee', reporte: 'Leader', par: 'Peer' };
-const NOTA_CON_COMENTARIO = 3;
 
 /** Una nota válida o null. Acepta coma decimal: es lo que escribe la gente acá. */
 function nota(v: unknown): number | null {
@@ -975,6 +977,7 @@ function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
 
   const respuestas = (d.respuestas ?? {}) as { [skill: string]: unknown };
   const limpias: { [skill: string]: { puntaje: number; comentario: string } } = {};
+  const minima = notaBaja(ctx);
   for (const sid of Object.keys(respuestas)) {
     if (!delCargo.has(sid)) fallar('datos', `La habilidad ${sid} no es del cargo de esta persona.`);
     const crudo = respuestas[sid];
@@ -982,8 +985,8 @@ function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
     const n = nota(obj.puntaje);
     if (n === null) fallar('datos', `Nota inválida para ${sid}: va de 1 a 5, con un decimal.`);
     const comentario = recortar(obj.comentario, 2000);
-    if ((n as number) < NOTA_CON_COMENTARIO && !comentario) {
-      fallar('comentario', `Las notas menores a ${NOTA_CON_COMENTARIO} necesitan un comentario (${texto(skillNombre(ctx, sid))}).`);
+    if ((n as number) < minima && !comentario) {
+      fallar('comentario', `Las notas menores a ${String(minima).replace('.', ',')} necesitan un comentario (${texto(skillNombre(ctx, sid))}).`);
     }
     limpias[sid] = { puntaje: n as number, comentario };
   }
@@ -1406,6 +1409,166 @@ function adminActualizar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
   return { ok: true, cambios: n };
 }
 
+/* -------------------------------------------------------------------------
+   Fórmulas del modelo (hoja Modelo)
+   -------------------------------------------------------------------------
+   Los pesos y cortes que el portal usa para calcular. Los valores del V6 son
+   la base: una clave que falta en el libro (o está mal escrita) toma el valor
+   del V6. La administración los cambia desde Fórmulas, de a una clave, con
+   motivo, y el cambio queda en la auditoría con el antes y el después.
+   El navegador recalcula con el modelo nuevo apenas recarga: cambia los
+   resultados de todas las personas, también los de rondas cerradas.
+   ------------------------------------------------------------------------- */
+
+const MODELO_V6: { [clave: string]: unknown } = {
+  pesos_evaluador: { Employee: 1, Leader: 1, Peer: 1 },
+  pesos_categoria: { Funcion: 0.5, 'Soft Skill': 0.25, 'Hard Skill': 0.25 },
+  pesos_potencial: { 'Soft Skill': 0.5, 'Hard Skill': 0.5 },
+  valor_nivel: { Basic: 40, Intermediate: 70, Advanced: 85, Expert: 100 },
+  bandas_total: [
+    { nivel: 'Basic', min: 40, max: 60 }, { nivel: 'Intermediate', min: 61, max: 75 },
+    { nivel: 'Advanced', min: 76, max: 90 }, { nivel: 'Expert', min: 91, max: 100 },
+  ],
+  bandas_puntaje: [
+    { puntaje: 1, etiqueta: 'Critical (Severe)' }, { puntaje: 1.5, etiqueta: 'Critical (Moderate)' },
+    { puntaje: 2, etiqueta: 'Low (Incomplete)' }, { puntaje: 2.5, etiqueta: 'Low (Close to Target)' },
+    { puntaje: 3, etiqueta: 'Satisfactory' }, { puntaje: 3.5, etiqueta: 'Good / Satisfactory' },
+    { puntaje: 4, etiqueta: 'Outstanding' }, { puntaje: 4.5, etiqueta: 'Outstanding +' },
+    { puntaje: 4.8, etiqueta: 'Excellent' }, { puntaje: 5, etiqueta: 'Exceptional' },
+  ],
+  nota_con_comentario: 3,
+  cortes_matriz: { medio: 3, alto: 4 },
+};
+
+const NOMBRE_FORMULA: { [clave: string]: string } = {
+  pesos_evaluador: 'Peso de cada evaluador', pesos_categoria: 'Peso de cada categoría',
+  pesos_potencial: 'Potencial de la matriz de talento', valor_nivel: 'Valor de cada nivel',
+  bandas_total: 'Rangos del resultado de nivel', bandas_puntaje: 'Escala de desempeño',
+  nota_con_comentario: 'Nota baja', cortes_matriz: 'Cortes de la matriz de talento',
+};
+
+const NOMBRE_PARTE: { [k: string]: string } = {
+  Employee: 'la persona', Leader: 'el líder', Peer: 'el par',
+  Funcion: 'funciones', 'Soft Skill': 'habilidades blandas', 'Hard Skill': 'habilidades técnicas',
+  Basic: 'Básico', Intermediate: 'Intermedio', Advanced: 'Avanzado', Expert: 'Experto',
+};
+
+/** El modelo vigente: el del V6, con lo que la hoja Modelo cambie encima. */
+function modeloDe(ctx: Contexto): { [clave: string]: unknown } {
+  const m: { [clave: string]: unknown } = {};
+  for (const k of Object.keys(MODELO_V6)) m[k] = MODELO_V6[k];
+  for (const f of ctx.filas('Modelo')) {
+    try { m[texto(f.clave)] = JSON.parse(texto(f.valor_json)) as unknown; } catch { /* mal escrita: queda la del V6 */ }
+  }
+  return m;
+}
+
+/** Bajo esta nota el comentario es obligatorio y el desempeño se considera bajo. */
+function notaBaja(ctx: Contexto): number {
+  const v = Number(modeloDe(ctx).nota_con_comentario);
+  return v >= 1 && v <= 5 ? v : 3;
+}
+
+const conDecimal = (n: number): string => String(n).replace('.', ',');
+
+/** Un número dentro de [min, max] con a lo sumo `decimales` decimales. */
+function numeroFormula(v: unknown, min: number, max: number, decimales: number, que: string): number {
+  const n = Number(String(v ?? '').replace(',', '.'));
+  const f = Math.pow(10, decimales);
+  if (String(v ?? '').trim() === '' || !isFinite(n) || n < min || n > max || Math.abs(Math.round(n * f) / f - n) > 1e-9) {
+    fallar('datos', `${que}: escribe un número de ${conDecimal(min)} a ${conDecimal(max)}${decimales ? `, con hasta ${decimales} decimal${decimales > 1 ? 'es' : ''}` : ', sin decimales'}.`);
+  }
+  return Math.round(n * f) / f;
+}
+
+/** Pesos en fracciones (0,5 = 50 %) que suman 1. */
+function pesosFormula(v: unknown, partes: string[], que: string): { [k: string]: number } {
+  const o = (v !== null && typeof v === 'object' ? v : {}) as { [k: string]: unknown };
+  const out: { [k: string]: number } = {};
+  let suma = 0;
+  for (const k of partes) {
+    out[k] = numeroFormula(o[k], 0, 1, 4, `Peso de ${NOMBRE_PARTE[k]}`);
+    suma += out[k];
+  }
+  if (Math.abs(suma - 1) > 0.0005) fallar('datos', `${que}: los pesos deben sumar 100 %.`);
+  return out;
+}
+
+function validarFormula(ctx: Contexto, clave: string, v: unknown): unknown {
+  const que = NOMBRE_FORMULA[clave];
+  if (clave === 'pesos_evaluador') return pesosFormula(v, ['Employee', 'Leader', 'Peer'], que);
+  if (clave === 'pesos_categoria') return pesosFormula(v, ['Funcion', 'Soft Skill', 'Hard Skill'], que);
+  if (clave === 'pesos_potencial') return pesosFormula(v, ['Soft Skill', 'Hard Skill'], que);
+  if (clave === 'nota_con_comentario') return numeroFormula(v, 1, 5, 1, que);
+  if (clave === 'valor_nivel') {
+    const o = (v !== null && typeof v === 'object' ? v : {}) as { [k: string]: unknown };
+    const out: { [k: string]: number } = {};
+    let antes = -1;
+    for (const k of NIVELES) {
+      out[k] = numeroFormula(o[k], 0, 100, 0, `Valor de ${NOMBRE_PARTE[k]}`);
+      if (out[k] <= antes) fallar('datos', `${que}: cada nivel debe valer más que el anterior.`);
+      antes = out[k];
+    }
+    return out;
+  }
+  if (clave === 'bandas_total') {
+    // Llegan los cuatro «desde»: cada rango llega hasta el «desde» siguiente
+    // menos 1, y el último hasta 100.
+    const desde = Array.isArray(v) ? v as unknown[] : [];
+    if (desde.length !== NIVELES.length) fallar('datos', `${que}: faltan rangos.`);
+    const min = NIVELES.map((k, i) => numeroFormula(desde[i], 0, 100, 0, `Desde dónde es ${NOMBRE_PARTE[k]}`));
+    for (let i = 1; i < min.length; i += 1) {
+      if (min[i] <= min[i - 1]) fallar('datos', `${que}: cada rango debe empezar después del anterior.`);
+    }
+    return NIVELES.map((k, i) => ({ nivel: k, min: min[i], max: i + 1 < min.length ? min[i + 1] - 1 : 100 }));
+  }
+  if (clave === 'bandas_puntaje') {
+    // Solo cambian los umbrales: las etiquetas son las del V6, en su orden.
+    const actuales = (modeloDe(ctx).bandas_puntaje ?? MODELO_V6.bandas_puntaje) as { puntaje: number; etiqueta: string }[];
+    const umbrales = Array.isArray(v) ? v as unknown[] : [];
+    if (umbrales.length !== actuales.length) fallar('datos', `${que}: faltan escalones.`);
+    let antes = 0;
+    return actuales.map((b, i) => {
+      const n = numeroFormula(umbrales[i], 1, 5, 1, `Desde dónde es «${b.etiqueta}»`);
+      if (i === 0 && n !== 1) fallar('datos', `${que}: el primer escalón empieza en 1.`);
+      if (i > 0 && n <= antes) fallar('datos', `${que}: cada escalón debe empezar después del anterior.`);
+      antes = n;
+      return { puntaje: n, etiqueta: b.etiqueta };
+    });
+  }
+  if (clave === 'cortes_matriz') {
+    const o = (v !== null && typeof v === 'object' ? v : {}) as { [k: string]: unknown };
+    const medio = numeroFormula(o.medio, 1, 5, 1, 'Desde dónde es medio');
+    const alto = numeroFormula(o.alto, 1, 5, 1, 'Desde dónde es alto');
+    if (!(medio > 1 && alto > medio)) fallar('datos', `${que}: «medio» debe ser mayor que 1 y «alto» mayor que «medio».`);
+    return { medio, alto };
+  }
+  return fallar('datos', 'Esa fórmula no existe.');
+}
+
+function adminModelo(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const clave = texto(d.clave);
+  if (!(clave in MODELO_V6)) fallar('datos', 'Esa fórmula no existe.');
+  const motivo = recortar(d.motivo, 500);
+  if (!motivo) fallar('datos', 'Escribe el motivo: el cambio recalcula los resultados de todas las personas.');
+  const restablecer = verdadero(d.restablecer);
+  const nuevo = JSON.stringify(restablecer ? MODELO_V6[clave] : validarFormula(ctx, clave, d.valor));
+  const antes = JSON.stringify(modeloDe(ctx)[clave]);
+  if (nuevo === antes) return { ok: true, cambios: 0 };
+  const fila = ctx.filas('Modelo').find((f) => texto(f.clave) === clave);
+  if (fila) {
+    fila.valor_json = nuevo;
+    ctx.marcar('Modelo', fila);
+  } else {
+    ctx.agregar('Modelo', { clave, valor_json: nuevo });
+  }
+  auditar(ctx, u, {
+    accion: restablecer ? 'restablecer-formula' : 'editar-formula', entidad: 'modelo', entidad_id: clave,
+    entidad_nombre: NOMBRE_FORMULA[clave], campo: 'valor', antes, despues: nuevo, detalle: motivo,
+  });
+  return { ok: true, cambios: 1 };
+}
+
 function accionDeCampo(campo: string, v: Valor): string {
   if (campo === 'oculto') return verdadero(v) ? 'ocultar' : 'mostrar';
   if (campo === 'activo' || campo === 'activa') return verdadero(v) ? 'activar' : 'desactivar';
@@ -1644,6 +1807,7 @@ function encolarBrechas(ctx: Contexto, actor: { id: string }, p: Fila): number {
   const ronda = rondaActiva(ctx);
   const personaId = texto(p.id);
   const notas = notasVigentes(ctx, personaId);
+  const baja = notaBaja(ctx);
   const nivelDe: { [sid: string]: string } = {};
   for (const n of ctx.filas('Nivelacion')) {
     if (texto(n.ronda_id) === ronda && texto(n.persona_id) === personaId) nivelDe[texto(n.skill_id)] = texto(n.nivel);
@@ -1656,8 +1820,8 @@ function encolarBrechas(ctx: Contexto, actor: { id: string }, p: Fila): number {
     const ns = Object.keys(deSkill).map((r) => deSkill[r].nota);
     const desempeno = ns.length ? ns.reduce((a, v) => a + v, 0) / ns.length : 5;
     const brecha = NIVELES.indexOf(requerido[sid]) - NIVELES.indexOf(nivelDe[sid]);
-    if (NIVELES.indexOf(nivelDe[sid]) >= 0 && brecha > 0) return 100 * brecha + (desempeno < NOTA_CON_COMENTARIO ? 50 : 0) + (5 - desempeno);
-    if (desempeno < NOTA_CON_COMENTARIO) return 10 + (NOTA_CON_COMENTARIO - desempeno) * 10;
+    if (NIVELES.indexOf(nivelDe[sid]) >= 0 && brecha > 0) return 100 * brecha + (desempeno < baja ? 50 : 0) + (5 - desempeno);
+    if (desempeno < baja) return 10 + (baja - desempeno) * 10;
     return 0;
   };
   const elegidas = Array.from(habilidadesDelCargo(ctx, p))
@@ -1737,6 +1901,8 @@ function contextoIA(ctx: Contexto, p: Fila, skillId: string): { [k: string]: unk
     nivel_asignado: niv ? texto(niv.nivel) : '', nivel_requerido: req ? texto(req.nivel_esperado) : '',
     notas, desempeno: presentes.length ? Math.round((presentes.reduce((a, v) => a + v, 0) / presentes.length) * 10) / 10 : null,
     comentarios,
+    // Desde dónde una nota es baja: la administración lo cambia en Fórmulas.
+    nota_baja: notaBaja(ctx),
     idioma: 'es',
   };
 }

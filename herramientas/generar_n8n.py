@@ -53,7 +53,7 @@ SISTEMA = """Eres especialista en desarrollo de talento y en el modelo 70/20/10.
 
 Cómo leer el contexto:
 - nivel_asignado y nivel_requerido van de Basic a Expert (Básico, Intermedio, Avanzado, Experto). La habilidad trae la descripción de cada nivel.
-- notas: desempeño de 1 a 5 según la autoevaluación (Employee), el líder (Leader) y un par (Peer). desempeno es el promedio. Menos de 3 es bajo.
+- notas: desempeño de 1 a 5 según la autoevaluación (Employee), el líder (Leader) y un par (Peer). desempeno es el promedio. Una nota menor a nota_baja (3 si no viene) es baja.
 - comentarios: lo que escribieron quienes evaluaron.
 
 Cruza nivel y desempeño:

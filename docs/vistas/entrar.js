@@ -15,7 +15,9 @@ import { esc, icon, setFieldError, clearFieldErrors, withBusy } from '../lib/ui.
 import { pedirCodigo, confirmarCodigo } from '../lib/almacen.js';
 import { tokenGuardado } from '../lib/api.js';
 import { ir } from '../lib/ruteo.js';
-import { CORREO_AYUDA } from '../config.js';
+import { CORREO_AYUDA, CANAL_CODIGO } from '../config.js';
+
+const POR_TEAMS = CANAL_CODIGO === 'teams';
 
 const LLAVE_CORREO = 'cdp.ultimo-correo';
 const ESPERA_REENVIO = 60;   // segundos; el servidor exige lo mismo (codigo_espera_segundos)
@@ -47,7 +49,7 @@ export function vistaEntrar() {
         <input class="input" id="correo" name="correo" type="email" autocomplete="username email"
                inputmode="email" spellcheck="false" required value="${esc(correo)}"
                aria-describedby="correo-ayuda">
-        <p class="field__hint" id="correo-ayuda">Te enviamos un código de 6 dígitos para entrar. Sin contraseñas.</p>
+        <p class="field__hint" id="correo-ayuda">${POR_TEAMS ? 'Te enviamos por Teams un código de 6 dígitos para entrar. Sin contraseñas.' : 'Te enviamos un código de 6 dígitos para entrar. Sin contraseñas.'}</p>
         <p class="field__error" id="correo-error" role="alert"></p>
       </div>
       <button type="submit" class="btn btn--primary btn--block">Enviar código</button>
@@ -72,7 +74,9 @@ export function vistaEntrar() {
         <button type="button" class="btn btn--ghost btn--sm" id="otro-correo">Usar otro correo</button>
       </div>
       <p class="field__hint" id="reenviar-espera" aria-live="off"></p>
-      <p class="field__hint">¿No llega? Revisa la carpeta de correo no deseado. Si sigue sin llegar,
+      <p class="field__hint">${POR_TEAMS
+        ? '¿No llega? Búscalo en Teams, en el chat de Power Automate. Si no usas Teams, llega a tu correo.'
+        : '¿No llega? Revisa la carpeta de correo no deseado.'} Si sigue sin llegar,
         escribe a <a href="mailto:${CORREO_AYUDA}">${CORREO_AYUDA}</a>.</p>
       ${local ? `
         <p class="callout callout--warning entrar__dev">${icon('info')}

@@ -383,9 +383,6 @@ evaluación 360° intenta evitar. Se usa después, para calcular la brecha.
 
 El extractor los reporta en cada corrida:
 
-- **5 hard skills** asignadas a HR Business Partner que **no existen en el
-  catálogo**. Ese cargo hoy resuelve 13 de 18 habilidades y queda sin ninguna
-  hard skill. Hay que escribirles sus 4 niveles.
 - **2 filas duplicadas** en el catálogo (Engineering: `Databases (SQL/NoSQL)`,
   `Web Development (Frontend/Backend)`).
 - **19 nombres de función sin limpiar**, algunos con salto de línea inicial. El

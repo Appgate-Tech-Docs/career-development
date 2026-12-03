@@ -24,8 +24,9 @@ import {
   personas, persona, equipos, equipo, cargos, cargo, catalogo, skill,
   administracion, ronda, NIVEL_ES, CATEGORIAS,
   actualizar, crear, fijarNivelesEsperados, asignarPar,
-  anularEvaluacion, auditoria, evaluacionesDe, usuarioId,
+  anularEvaluacion, auditoria, evaluacionesDe, usuarioId, modeloVigente, cambiarFormula,
 } from '../lib/almacen.js';
+import { CONCEPTO_ES } from '../lib/modelo.js';
 import { ir, selectorDe } from '../lib/ruteo.js';
 
 const NIVELES = ['Basic', 'Intermediate', 'Advanced', 'Expert'];
@@ -42,6 +43,7 @@ const SECCIONES = [
   { href: '#/admin/pares', label: 'Pares y evaluaciones' },
   { href: '#/admin/importar', label: 'Importar Excel' },
   { href: '#/admin/ronda', label: 'Ronda y ajustes' },
+  { href: '#/admin/formulas', label: 'Fórmulas' },
   { href: '#/admin/auditoria', label: 'Auditoría' },
 ];
 
@@ -1096,6 +1098,216 @@ export function vistaAdminRonda() {
 }
 
 /* =========================================================================
+   FÓRMULAS — los pesos y cortes del modelo (hoja Modelo)
+   =========================================================================
+   Vienen del Career Development Tool V6. Cambiar uno recalcula al instante
+   los resultados de todas las personas, por eso cada cambio pide motivo, se
+   puede deshacer con «Volver al valor del V6» y queda en la auditoría.
+   ========================================================================= */
+
+const PARTES = {
+  Funcion: 'Funciones del rol', 'Soft Skill': 'Soft skills', 'Hard Skill': 'Hard skills',
+  Employee: 'Autoevaluación', Leader: 'Líder', Peer: 'Par',
+};
+
+const FORMULAS = [
+  { clave: 'pesos_categoria', tipo: 'pesos', partes: ['Funcion', 'Soft Skill', 'Hard Skill'],
+    titulo: 'Peso de cada categoría',
+    usa: 'Cuánto cuenta cada categoría en el resultado de nivel y en el desempeño general.' },
+  { clave: 'pesos_evaluador', tipo: 'pesos', partes: ['Employee', 'Leader', 'Peer'],
+    titulo: 'Peso de cada evaluador',
+    usa: 'Cuánto cuenta la nota de cada evaluador en cada habilidad. Si falta uno, su peso se reparte entre los otros.' },
+  { clave: 'pesos_potencial', tipo: 'pesos', partes: ['Soft Skill', 'Hard Skill'],
+    titulo: 'Potencial de la matriz de talento',
+    usa: 'Con qué peso entran las soft skills y las hard skills en el potencial (el eje vertical de la matriz).' },
+  { clave: 'cortes_matriz', tipo: 'cortes',
+    titulo: 'Cortes de la matriz de talento',
+    usa: 'Desde qué nota se es «medio» y «alto» en los dos ejes de la matriz. También deciden el color de las notas.' },
+  { clave: 'nota_con_comentario', tipo: 'numero',
+    titulo: 'Nota baja',
+    usa: 'Bajo esta nota el comentario es obligatorio y el desempeño cuenta como bajo en el diagnóstico del plan.' },
+  { clave: 'valor_nivel', tipo: 'niveles',
+    titulo: 'Valor de cada nivel',
+    usa: 'Los puntos, de 0 a 100, que vale cada nivel en el resultado de nivel.' },
+  { clave: 'bandas_total', tipo: 'bandas',
+    titulo: 'Rangos del resultado de nivel',
+    usa: 'Qué nivel le corresponde a un resultado de 0 a 100.' },
+  { clave: 'bandas_puntaje', tipo: 'escala',
+    titulo: 'Escala de desempeño',
+    usa: 'El nombre que recibe una nota de 1 a 5, como «Satisfactorio» o «Sobresaliente».' },
+];
+
+const num = (v) => String(Math.round(Number(v) * 100) / 100).replace('.', ',');
+const iguales = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Pesos en porcentaje, sobre su total (los del V6 por evaluador son 1, 1 y 1). */
+function porcentajes(valor, partes) {
+  const total = partes.reduce((a, k) => a + (Number(valor?.[k]) || 0), 0) || 1;
+  return Object.fromEntries(partes.map((k) => [k, Math.round(((Number(valor?.[k]) || 0) / total) * 10000) / 100]));
+}
+
+/** Las filas «qué · ahora · en el V6» de una fórmula. */
+function filasFormula(f, ahora, v6) {
+  if (f.tipo === 'pesos') {
+    const a = porcentajes(ahora, f.partes), o = porcentajes(v6, f.partes);
+    return f.partes.map((k) => [PARTES[k], `${num(a[k])} %`, `${num(o[k])} %`]);
+  }
+  if (f.tipo === 'cortes') {
+    return [['Medio desde', num(ahora?.medio), num(v6.medio)], ['Alto desde', num(ahora?.alto), num(v6.alto)]];
+  }
+  if (f.tipo === 'numero') return [['Menor a', num(ahora), num(v6)]];
+  if (f.tipo === 'niveles') return NIVELES.map((k) => [NIVEL_ES[k], num(ahora?.[k]), num(v6[k])]);
+  if (f.tipo === 'bandas') {
+    const rango = (b) => (b ? `${num(b.min)} a ${num(b.max)}` : '');
+    return NIVELES.map((k) => [NIVEL_ES[k], rango((ahora ?? []).find((b) => b.nivel === k)), rango(v6.find((b) => b.nivel === k))]);
+  }
+  // Escala: las etiquetas no cambian, solo desde qué nota empieza cada una.
+  return (ahora ?? []).map((b, i) => [CONCEPTO_ES[b.etiqueta] ?? b.etiqueta, `desde ${num(b.puntaje)}`, v6[i] ? `desde ${num(v6[i].puntaje)}` : '']);
+}
+
+/** Los campos del formulario y su valor inicial. */
+function camposFormula(f, ahora) {
+  if (f.tipo === 'pesos') {
+    const a = porcentajes(ahora, f.partes);
+    return {
+      campos: f.partes.map((k) => ({ nombre: k, etiqueta: `${PARTES[k]} (%)`, obligatorio: true, max: 6 })),
+      valores: Object.fromEntries(f.partes.map((k) => [k, num(a[k])])),
+      ayuda: 'Los porcentajes deben sumar 100.',
+    };
+  }
+  if (f.tipo === 'cortes') {
+    return {
+      campos: [
+        { nombre: 'medio', etiqueta: 'Medio desde', obligatorio: true, max: 4, ayuda: 'Una nota de 1 a 5, con un decimal. Menos de esto es «bajo».' },
+        { nombre: 'alto', etiqueta: 'Alto desde', obligatorio: true, max: 4, ayuda: 'Mayor que «medio».' },
+      ],
+      valores: { medio: num(ahora?.medio), alto: num(ahora?.alto) },
+    };
+  }
+  if (f.tipo === 'numero') {
+    return {
+      campos: [{ nombre: 'valor', etiqueta: 'Nota baja: menor a', obligatorio: true, max: 4, ayuda: 'Una nota de 1 a 5, con un decimal.' }],
+      valores: { valor: num(ahora) },
+    };
+  }
+  if (f.tipo === 'niveles') {
+    return {
+      campos: NIVELES.map((k) => ({ nombre: k, etiqueta: NIVEL_ES[k], obligatorio: true, max: 3 })),
+      valores: Object.fromEntries(NIVELES.map((k) => [k, num(ahora?.[k])])),
+      ayuda: 'Números enteros de 0 a 100, cada nivel mayor que el anterior.',
+    };
+  }
+  if (f.tipo === 'bandas') {
+    return {
+      campos: NIVELES.map((k) => ({ nombre: k, etiqueta: `${NIVEL_ES[k]} desde`, obligatorio: true, max: 3 })),
+      valores: Object.fromEntries(NIVELES.map((k) => [k, num((ahora ?? []).find((b) => b.nivel === k)?.min)])),
+      ayuda: 'Cada rango llega hasta donde empieza el siguiente, menos 1. Experto llega hasta 100.',
+    };
+  }
+  return {
+    campos: (ahora ?? []).map((b, i) => ({ nombre: `e${i}`, etiqueta: `${CONCEPTO_ES[b.etiqueta] ?? b.etiqueta} desde`, obligatorio: true, max: 4 })),
+    valores: Object.fromEntries((ahora ?? []).map((b, i) => [`e${i}`, num(b.puntaje)])),
+    ayuda: 'Cada escalón empieza después del anterior. El primero empieza en 1.',
+  };
+}
+
+/** Lee un número escrito con coma o punto; si no lo es, el error va al campo. */
+function leerNumero(v, campo) {
+  const n = Number(String(v).replace(',', '.'));
+  if (!Number.isFinite(n)) throw new ErrorCampo(campo, 'Escribe un número.');
+  return n;
+}
+
+/** Lo escrito en el formulario, en la forma que espera el servidor. */
+function valorFormula(f, v, ahora) {
+  if (f.tipo === 'pesos') {
+    const pct = Object.fromEntries(f.partes.map((k) => [k, leerNumero(v[k], k)]));
+    const suma = f.partes.reduce((a, k) => a + pct[k], 0);
+    if (Math.abs(suma - 100) > 0.05) throw new ErrorCampo(f.partes[0], `Los porcentajes suman ${num(suma)}: deben sumar 100.`);
+    // Se normaliza para que 33,33 × 3 sume exactamente 1.
+    return Object.fromEntries(f.partes.map((k) => [k, Math.round((pct[k] / suma) * 10000) / 10000]));
+  }
+  if (f.tipo === 'cortes') return { medio: leerNumero(v.medio, 'medio'), alto: leerNumero(v.alto, 'alto') };
+  if (f.tipo === 'numero') return leerNumero(v.valor, 'valor');
+  if (f.tipo === 'niveles') return Object.fromEntries(NIVELES.map((k) => [k, leerNumero(v[k], k)]));
+  if (f.tipo === 'bandas') return NIVELES.map((k) => leerNumero(v[k], k));
+  return (ahora ?? []).map((_, i) => leerNumero(v[`e${i}`], `e${i}`));
+}
+
+export function vistaAdminFormulas() {
+  const ahora = modeloVigente();
+  const v6 = administracion()?.modelo_v6 ?? {};
+  const tarjeta = (f) => {
+    const cambiada = v6[f.clave] !== undefined && !iguales(ahora[f.clave], v6[f.clave]);
+    return `
+      <section class="card formula" aria-labelledby="t-${f.clave}">
+        <div class="formula__cabeza">
+          <h2 class="card__title" id="t-${f.clave}">${esc(f.titulo)}</h2>
+          ${cambiada ? '<span class="badge badge--warning">Cambiada</span>' : '<span class="badge badge--neutral">Como en el V6</span>'}
+        </div>
+        <p class="text-sm text-muted formula__usa">${esc(f.usa)}</p>
+        <div class="table-wrap">
+          <table class="table">
+            <caption class="sr-only">${esc(f.titulo)}: valor actual y valor del V6</caption>
+            <thead><tr><th scope="col"><span class="sr-only">Qué</span></th><th scope="col">Ahora</th><th scope="col">En el V6</th></tr></thead>
+            <tbody>${filasFormula(f, ahora[f.clave], v6[f.clave] ?? ahora[f.clave]).map(([q, a, o]) => `
+              <tr><th scope="row" class="table__rowhead">${esc(q)}</th><td class="numeric">${esc(a)}</td><td class="numeric text-muted">${esc(o)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="formula__acciones">
+          <button type="button" class="btn btn--secondary btn--sm" data-cambiar="${f.clave}">Cambiar<span class="sr-only"> ${esc(f.titulo)}</span></button>
+          ${cambiada ? `<button type="button" class="btn btn--ghost btn--sm" data-restablecer="${f.clave}">Volver al valor del V6<span class="sr-only">: ${esc(f.titulo)}</span></button>` : ''}
+        </div>
+      </section>`;
+  };
+
+  const html = `
+    ${cabecera('#/admin/formulas', 'Fórmulas', 'Los pesos y cortes con que el portal calcula los resultados. Vienen del Career Development Tool V6.')}
+    <p class="callout callout--warning">
+      Un cambio recalcula al instante los resultados de todas las personas, también los de rondas cerradas.
+      Pide motivo y queda en la auditoría. Los manuales de ayuda describen los valores del V6.
+    </p>
+    <div class="formulas">${FORMULAS.map(tarjeta).join('')}</div>`;
+
+  return {
+    html,
+    montado(raiz) {
+      raiz.querySelectorAll('[data-cambiar]').forEach((b) => b.addEventListener('click', () => {
+        const f = FORMULAS.find((x) => x.clave === b.dataset.cambiar);
+        const { campos, valores, ayuda } = camposFormula(f, ahora[f.clave]);
+        abrirFormulario({
+          titulo: f.titulo,
+          lede: [f.usa, ayuda].filter(Boolean).join(' '),
+          campos,
+          valores,
+          motivoObligatorio: true,
+          textoBoton: 'Guardar y recalcular',
+          async alGuardar(v, motivo) {
+            const r = await cambiarFormula(f.clave, valorFormula(f, v, ahora[f.clave]), motivo);
+            toast(r.cambios ? `«${f.titulo}» cambió. Los resultados ya usan el valor nuevo.` : 'No había nada que cambiar.', 'success');
+          },
+        });
+      }));
+      raiz.querySelectorAll('[data-restablecer]').forEach((b) => b.addEventListener('click', () => {
+        const f = FORMULAS.find((x) => x.clave === b.dataset.restablecer);
+        abrirFormulario({
+          titulo: `Volver «${f.titulo}» al V6`,
+          lede: 'Los resultados de todas las personas se recalculan con el valor original.',
+          motivoObligatorio: true,
+          textoBoton: 'Volver al valor del V6',
+          async alGuardar(_v, motivo) {
+            await cambiarFormula(f.clave, null, motivo, { restablecer: true });
+            toast(`«${f.titulo}» volvió al valor del V6.`, 'success');
+          },
+        });
+      }));
+      sincronizarScrollables(raiz);
+    },
+  };
+}
+
+/* =========================================================================
    AUDITORÍA
    ========================================================================= */
 
@@ -1108,12 +1320,13 @@ export const ACCIONES = {
   'anular-evaluacion': 'Anuló una evaluación', 'restaurar-evaluacion': 'Restauró una evaluación',
   'evaluacion.enviar': 'Envió una evaluación', 'evaluacion.actualizar': 'Cambió una evaluación',
   'plan.crear': 'Creó un plan', 'plan.editar': 'Editó un plan', 'plan.borrar': 'Eliminó un plan',
+  'editar-formula': 'Cambió una fórmula', 'restablecer-formula': 'Volvió una fórmula al V6',
 };
 const CUALQUIER = {
   persona: 'Cualquier persona', equipo: 'Cualquier equipo', cargo: 'Cualquier cargo',
-  habilidad: 'Cualquier habilidad', plan: 'Cualquier plan', config: 'Cualquier ajuste',
+  habilidad: 'Cualquier habilidad', plan: 'Cualquier plan', config: 'Cualquier ajuste', modelo: 'Cualquier fórmula',
 };
-const ENTIDADES = { persona: 'Persona', equipo: 'Equipo', cargo: 'Cargo', habilidad: 'Habilidad', plan: 'Plan', config: 'Ajuste' };
+const ENTIDADES = { persona: 'Persona', equipo: 'Equipo', cargo: 'Cargo', habilidad: 'Habilidad', plan: 'Plan', config: 'Ajuste', modelo: 'Fórmula' };
 const CAMPOS = {
   nombre: 'Nombre', correo: 'Correo', cargo_id: 'Cargo', equipo_id: 'Equipo', area: 'Área', activo: 'Activa',
   activa: 'Activa', oculto: 'Oculto', lider_id: 'Líder titular', lider_interino_id: 'Líder interino',
@@ -1137,9 +1350,24 @@ export function legible(campo, valor) {
   if (campo === 'equipo_id') return equipo(valor)?.nombre ?? valor;
   if (campo === 'cargo_id') return cargo(valor)?.nombre ?? valor;
   if (NIVEL_ES[valor]) return NIVEL_ES[valor];
+  if (/^[[{]/.test(valor)) return formulaLegible(valor);
+  if (/^-?\d+\.\d+$/.test(valor)) return valor.replace('.', ',');
   if (valor === 'true') return 'sí';
   if (valor === 'false') return 'no';
   return valor;
+}
+
+/** Una fórmula guardada como JSON, en palabras: «Líder 0,5 · Par 0,5». */
+function formulaLegible(valor) {
+  let v;
+  try { v = JSON.parse(valor); } catch { return valor; }
+  const nombre = (k) => PARTES[k] ?? NIVEL_ES[k] ?? (k === 'medio' ? 'Medio' : k === 'alto' ? 'Alto' : k);
+  if (Array.isArray(v)) {
+    return v.map((b) => (b.nivel ? `${NIVEL_ES[b.nivel] ?? b.nivel} ${num(b.min)}–${num(b.max)}`
+      : `${CONCEPTO_ES[b.etiqueta] ?? b.etiqueta} ${num(b.puntaje)}`)).join(' · ');
+  }
+  if (v && typeof v === 'object') return Object.entries(v).map(([k, x]) => `${nombre(k)} ${num(x)}`).join(' · ');
+  return num(v);
 }
 
 /** Antes y después, dicho también para lectores de pantalla (el tachado no se anuncia). */
