@@ -1419,6 +1419,7 @@ export const ACCIONES = {
   'evaluacion.enviar': 'Envió una evaluación', 'evaluacion.actualizar': 'Cambió una evaluación',
   'plan.crear': 'Creó un plan', 'plan.editar': 'Editó un plan', 'plan.borrar': 'Eliminó un plan',
   'editar-formula': 'Cambió una fórmula', 'restablecer-formula': 'Volvió una fórmula al V6',
+  'ia.solicitud': 'Pidió una sugerencia a la IA', 'ia.sugerencia': 'Recibió la sugerencia de la IA',
 };
 const CUALQUIER = {
   persona: 'Cualquier persona', equipo: 'Cualquier equipo', cargo: 'Cualquier cargo',
