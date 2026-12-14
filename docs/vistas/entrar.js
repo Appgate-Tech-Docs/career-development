@@ -12,7 +12,7 @@
    ========================================================================= */
 
 import { esc, icon, setFieldError, clearFieldErrors, withBusy } from '../lib/ui.js';
-import { pedirCodigo, confirmarCodigo } from '../lib/almacen.js';
+import { pedirCodigo, confirmarCodigo, sesion } from '../lib/almacen.js';
 import { tokenGuardado } from '../lib/api.js';
 import { ir } from '../lib/ruteo.js';
 import { CORREO_AYUDA, CANAL_CODIGO } from '../config.js';
@@ -26,12 +26,15 @@ function recordado() {
   try { return localStorage.getItem(LLAVE_CORREO) ?? ''; } catch { return ''; }
 }
 
-/** Si la sesión había vencido a mitad de algo, se vuelve ahí. */
+/** Si la sesión había vencido a mitad de algo, se vuelve ahí, pero solo si
+    entra la misma persona: otra no tiene por qué ver (ni poder abrir) esa pantalla. */
 function destinoTrasEntrar() {
   try {
-    const d = sessionStorage.getItem('cdp.volver-a');
+    const guardado = sessionStorage.getItem('cdp.volver-a');
     sessionStorage.removeItem('cdp.volver-a');
-    if (d && d.startsWith('#/') && d !== '#/entrar') return d;
+    const { donde, quien } = JSON.parse(guardado ?? 'null') ?? {};
+    if (typeof donde === 'string' && donde.startsWith('#/') && donde !== '#/entrar'
+        && quien && quien === sesion()?.persona?.id) return donde;
   } catch { /* al inicio */ }
   return '#/';
 }

@@ -240,6 +240,9 @@ function pintarCarcasa() {
       aceptar: 'Salir y borrar', cancelar: 'Seguir evaluando', peligro: true,
     }))) return;
     await withBusy(boton, () => salir(), { label: 'Saliendo…' });
+    // Quien sale a propósito no vuelve a donde estaba: el siguiente en entrar
+    // puede ser otra persona.
+    try { sessionStorage.removeItem('cdp.volver-a'); } catch { /* nada que borrar */ }
     ir('#/entrar');
     pintarCarcasa();
   });
@@ -293,9 +296,11 @@ document.addEventListener('cdp:sesion-terminada', () => {
   if (terminando) return;
   terminando = true;
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  // Se guarda también quién estaba: si entra otra persona, va al inicio.
   const donde = location.hash;
-  if (donde && donde !== '#/entrar') {
-    try { sessionStorage.setItem('cdp.volver-a', donde); } catch { /* se vuelve al inicio */ }
+  const quien = sesion()?.persona?.id;
+  if (donde && donde !== '#/entrar' && quien) {
+    try { sessionStorage.setItem('cdp.volver-a', JSON.stringify({ donde, quien })); } catch { /* se vuelve al inicio */ }
   }
   descartarSesion();
   pintarCarcasa();
