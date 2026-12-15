@@ -159,7 +159,8 @@ export function vistaCatalogo({ sesion }) {
                 titulo: `¿Desactivar «${s.nombre}»?`,
                 cuerpo: `${usan.length
                   ? `La usan ${usan.length} ${usan.length === 1 ? 'cargo' : 'cargos'} (${usan.slice(0, 4).map((c) => c.nombre).join(', ')}${usan.length > 4 ? '…' : ''}). `
-                  : 'Ningún cargo la usa. '}Deja de preguntarse en las evaluaciones y sale de los cálculos de esos cargos. Se puede volver a activar.`,
+                    + `Deja de preguntarse en las evaluaciones y sale de los cálculos de ${usan.length === 1 ? 'ese cargo' : 'esos cargos'}.`
+                  : 'Ningún cargo la usa, así que no cambia ninguna evaluación.'} Se puede volver a activar.`,
                 aceptar: 'Desactivar', peligro: true,
               });
               if (!ok) return;
