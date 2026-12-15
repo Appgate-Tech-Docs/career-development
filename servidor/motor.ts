@@ -1700,11 +1700,17 @@ function adminCargoHabilidad(ctx: Contexto, u: Usuario, d: { [k: string]: unknow
 
 function nivelEsperado(ctx: Contexto, u: Usuario, cargoId: string, skillId: string, nivel: string, motivo: string): number {
   const c = buscarEntidad(ctx, 'cargo', cargoId);
-  buscarEntidad(ctx, 'habilidad', skillId);
+  const h = buscarEntidad(ctx, 'habilidad', skillId);
   if (nivel && NIVELES.indexOf(nivel) < 0) fallar('datos', 'Nivel inválido.');
   const f = ctx.filas('CargoHabilidades').find((x) => texto(x.cargo_id) === cargoId && texto(x.skill_id) === skillId);
   const antes = f ? texto(f.nivel_esperado) : '';
   if (antes === nivel) return 0;
+  // Las funciones son de un área: la misma función puede tener otra
+  // descripción en otra área (decisión de HR, 15-12-2026). Solo se valida al
+  // agregar, para no bloquear cambios de nivel en cargos ya armados.
+  if (nivel && !antes && texto(h.tipo) === 'Funcion' && texto(h.departamento) !== texto(c.area)) {
+    fallar('datos', `«${texto(h.nombre)}» es una función de ${texto(h.departamento) || 'otra área'}; este cargo es de ${texto(c.area)}.`);
+  }
   // Quitar una habilidad del cargo deja la fila con el nivel vacío en vez de
   // borrarla: Office Scripts puede borrar filas, pero una fila vacía es
   // reversible y la auditoría muestra lo que había.

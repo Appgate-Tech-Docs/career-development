@@ -331,6 +331,21 @@ test('validaciones: correo duplicado, líder miembro de su propio equipo, desact
   assert.equal(r('admin.actualizar', { entidad: 'persona', id: 'mateo-sanchez', cambios: { salario: 1 } }, admin).error.codigo, 'datos');
 });
 
+test('a un cargo solo se le agregan funciones de su área', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const d = r('inicio', {}, admin);
+  const c = d.cargos.find((x) => x.area === 'Support');
+  const usadas = new Set((c.habilidades_todas ?? c.habilidades).map((h) => h.skill_id));
+  const ajena = d.catalogo.find((s) => s.tipo === 'Funcion' && s.departamento === 'HR');
+  const propia = d.catalogo.find((s) => s.tipo === 'Funcion' && s.departamento === 'Support' && !usadas.has(s.id));
+  const mal = r('admin.cargoHabilidad', { cargoId: c.id, skillId: ajena.id, nivel: 'Basic' }, admin);
+  assert.equal(mal.ok, false);
+  assert.match(mal.error.mensaje, /función de HR/);
+  const bien = r('admin.cargoHabilidad', { cargoId: c.id, skillId: propia.id, nivel: 'Basic' }, admin);
+  assert.equal(bien.ok, true, JSON.stringify(bien));
+  r('admin.cargoHabilidad', { cargoId: c.id, skillId: propia.id, nivel: '' }, admin);
+});
+
 test('crear una persona con su líder: el líder la ve', () => {
   const admin = entrarComo('fabian.otero@example.com');
   const p = r('admin.crear', { entidad: 'persona', valores: { nombre: 'Sofía Prueba', correo: 'sofia.prueba@example.com', cargo_id: 'qa-ic1', lider_id: 'julian-arboleda', area: 'Engineering' } }, admin);

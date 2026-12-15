@@ -71,7 +71,7 @@ export function vistaCatalogo({ sesion }) {
           </select>
         </div>
         <div class="field field--sin-margen">
-          <label class="field__label" for="f-dep">Departamento</label>
+          <label class="field__label" for="f-dep">Área</label>
           <select class="select" id="f-dep">
             <option value="">Todos</option>
             ${departamentos.map((d) => `<option value="${esc(d)}" ${filtro.departamento === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
@@ -87,14 +87,14 @@ export function vistaCatalogo({ sesion }) {
       <div class="table-wrap table-wrap--sticky">
         <table class="table">
           <caption class="sr-only">
-            Habilidades del catálogo con su categoría, departamento y si tienen los
+            Habilidades del catálogo con su categoría, área y si tienen los
             cuatro niveles descritos.
           </caption>
           <thead>
             <tr>
               <th scope="col">Habilidad</th>
               <th scope="col">Categoría</th>
-              <th scope="col">Departamento</th>
+              <th scope="col">Área</th>
               <th scope="col">Niveles</th>
               <th scope="col">Estado</th>
               <th scope="col"><span class="sr-only">Acciones</span></th>
@@ -208,6 +208,12 @@ export function vistaCatalogo({ sesion }) {
         let falla = false;
         if (!nombre.value.trim()) {
           setFieldError(nombre, 'La habilidad necesita un nombre.');
+          falla = true;
+        }
+        // Una función es de un área: sin área no aparece en ningún cargo.
+        const dep = modal.querySelector('#sk-dep');
+        if (modal.querySelector('#sk-tipo').value === 'Funcion' && !dep.value.trim()) {
+          setFieldError(dep, 'Una función necesita el área de sus cargos: sin área no aparece en ningún cargo.');
           falla = true;
         }
         // Los cuatro niveles son obligatorios y no por rigor formal: es lo que
@@ -434,10 +440,12 @@ function modalEditar() {
               </select>
             </div>
             <div class="field">
-              <label class="field__label" for="sk-dep">Departamento</label>
-              <input class="input" id="sk-dep" type="text" maxlength="60"
-                     placeholder="Vacío = transversal">
-              <p class="field__hint">Las soft skills suelen ir sin departamento.</p>
+              <label class="field__label" for="sk-dep">Área</label>
+              <input class="input" id="sk-dep" type="text" maxlength="60" list="sk-areas"
+                     placeholder="Vacío = transversal" aria-describedby="sk-dep-ayuda">
+              <datalist id="sk-areas">${[...new Set([...cargos().map((c) => c.area), ...catalogo().map((x) => x.departamento)].filter(Boolean))]
+                .sort((a, b) => a.localeCompare(b, 'es')).map((a) => `<option value="${esc(a)}"></option>`).join('')}</datalist>
+              <p class="field__hint" id="sk-dep-ayuda">Las funciones van con el área de sus cargos y solo se ofrecen a esos cargos. Las soft skills suelen ir sin área.</p>
             </div>
           </div>
           <div class="field">

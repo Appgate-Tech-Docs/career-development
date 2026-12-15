@@ -501,8 +501,12 @@ export function vistaAdminCargos() {
           .map((h) => ({ ...h, s: skill(h.skill_id) }))
           .sort((a, b) => (a.s?.tipo ?? '').localeCompare(b.s?.tipo ?? '') || (a.s?.nombre ?? '').localeCompare(b.s?.nombre ?? '', 'es'));
         const usadas = new Set(filas.map((f) => f.skill_id));
-        const disponibles = catalogo().filter((s) => !usadas.has(s.id) && s.activa !== false && !s.oculto)
+        // Funciones: solo las del área del cargo, porque la misma función puede
+        // estar descrita distinto en otra área. Hard y soft skills: todas.
+        const disponibles = catalogo().filter((s) => !usadas.has(s.id) && s.activa !== false && !s.oculto
+            && (s.tipo !== 'Funcion' || s.departamento === c.area))
           .sort((a, b) => a.tipo.localeCompare(b.tipo) || a.nombre.localeCompare(b.nombre, 'es'));
+        const sinFunciones = !catalogo().some((s) => s.tipo === 'Funcion' && s.departamento === c.area && s.activa !== false && !s.oculto);
         const grupos = CATEGORIAS
           .map((cat) => ({ cat, lista: disponibles.filter((s) => s.tipo === cat.key) }))
           .filter((g) => g.lista.length);
@@ -516,11 +520,14 @@ export function vistaAdminCargos() {
           <form class="toolbar cargo__agregar" data-agregar novalidate>
             <div class="field field--sin-margen toolbar__grow">
               <label class="field__label" for="ag-${esc(c.id)}">Agregar una habilidad</label>
-              <select class="select" id="ag-${esc(c.id)}" data-skill-nueva>
+              <select class="select" id="ag-${esc(c.id)}" data-skill-nueva aria-describedby="agh-${esc(c.id)}">
                 <option value="">Elige del catálogo</option>
                 ${grupos.map((g) => `<optgroup label="${esc(g.cat.label)}">${g.lista
-                  .map((s) => `<option value="${esc(s.id)}">${esc(s.nombre)}${s.departamento ? ` · ${esc(s.departamento)}` : ''}</option>`).join('')}</optgroup>`).join('')}
+                  .map((s) => `<option value="${esc(s.id)}">${esc(s.nombre)}${s.departamento && s.tipo !== 'Funcion' ? ` · ${esc(s.departamento)}` : ''}</option>`).join('')}</optgroup>`).join('')}
               </select>
+              <p class="field__hint" id="agh-${esc(c.id)}">${sinFunciones
+                ? `El catálogo no tiene funciones del área ${esc(c.area)}. Agrégalas en Catálogo o impórtalas.`
+                : `Funciones: solo las del área ${esc(c.area)}. Hard y soft skills: de cualquier área.`}</p>
             </div>
             <div class="field field--sin-margen">
               <label class="field__label" for="agn-${esc(c.id)}">Nivel esperado</label>
