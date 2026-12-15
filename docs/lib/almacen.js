@@ -161,6 +161,18 @@ export async function iniciar() {
   return datos;
 }
 
+/**
+ * El script puede devolver, junto con un guardado, lo mismo que `inicio`
+ * (cuando se le pide con `conInicio`). Así guardar es una sola ejecución del
+ * flujo y no dos. Con un script anterior no viene, y se recarga como antes.
+ */
+function adoptarDeRespuesta(r) {
+  if (!r?.inicio?.ok) return false;
+  pedido += 1;   // una recarga anterior que llegue tarde ya no pisa esto
+  adoptar(r.inicio);
+  return true;
+}
+
 /** Vuelve a pedir todo. Después de un cambio de administración. */
 export async function recargar() {
   await iniciar();
@@ -246,9 +258,9 @@ export async function pedirCodigo(correo) {
 
 /** Paso 2: el código que llegó al correo abre la sesión y carga el dato. */
 export async function confirmarCodigo(correo, codigo) {
-  const r = await llamar('verificarCodigo', { correo, codigo }, { conToken: false });
+  const r = await llamar('verificarCodigo', { correo, codigo, conInicio: true }, { conToken: false });
   guardarToken(r.token, r.expira);
-  await iniciar();
+  if (!adoptarDeRespuesta(r)) await iniciar();
   avisarCambio('sesion');
 }
 
@@ -836,8 +848,8 @@ function avisarCambio(que) {
  * evaluación, y eso cambia lo que el líder puede ver.
  */
 export async function guardarEvaluacion({ evaluadoId, respuestas }) {
-  const r = await llamar('guardarEvaluacion', { evaluadoId, respuestas });
-  await recargarSinAviso();
+  const r = await llamar('guardarEvaluacion', { evaluadoId, respuestas, conInicio: true });
+  if (!adoptarDeRespuesta(r)) await recargarSinAviso();
   avisarCambio('evaluacion');
   return { guardadas: r.guardadas, completa: r.completa };
 }
@@ -854,15 +866,15 @@ export async function guardarNivelacion(personaId, niveles) {
 
 /** El líder elige el par (uno). Vacío lo quita. */
 export async function elegirPar(evaluadoId, evaluadorId) {
-  const r = await llamar('elegirPar', { evaluadoId, evaluadorId });
-  await recargarSinAviso();
+  const r = await llamar('elegirPar', { evaluadoId, evaluadorId, conInicio: true });
+  if (!adoptarDeRespuesta(r)) await recargarSinAviso();
   avisarCambio('par');
   return r;
 }
 
 export async function aprobarEvaluacion(personaId) {
-  await llamar('aprobarEvaluacion', { personaId });
-  await recargarSinAviso();
+  const r = await llamar('aprobarEvaluacion', { personaId, conInicio: true });
+  if (!adoptarDeRespuesta(r)) await recargarSinAviso();
   avisarCambio('aprobacion');
 }
 
@@ -917,9 +929,10 @@ let fila = Promise.resolve();
 
 function admin(accion, datosAccion) {
   const tarea = fila.then(async () => {
-    const r = await llamar(accion, datosAccion);
+    const r = await llamar(accion, { ...datosAccion, conInicio: true });
     try {
-      await recargar();
+      if (adoptarDeRespuesta(r)) avisarCambio('recarga');
+      else await recargar();
     } catch {
       document.dispatchEvent(new CustomEvent('cdp:recarga-fallida'));
     }

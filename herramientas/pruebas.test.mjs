@@ -464,6 +464,76 @@ test('main lee el libro, responde y escribe al final (como dentro de Excel)', ()
   assert.equal(t.valores[antes][t.columnas.indexOf('intentos')], 1, 'el intento fallido no quedó escrito en la celda');
 });
 
+test('con conInicio, el guardado trae los datos ya actualizados; sin pedirlo, no', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const cambio = (nombre, extra = {}) => r('admin.actualizar', {
+    entidad: 'persona', id: 'natalia-ospina', cambios: { nombre }, ...extra,
+  }, admin);
+  const con = cambio('Natalia Ospina R.', { conInicio: true });
+  assert.equal(con.ok, true, JSON.stringify(con));
+  assert.equal(con.inicio.ok, true);
+  assert.equal(con.inicio.personas.find((p) => p.id === 'natalia-ospina').nombre, 'Natalia Ospina R.',
+    'el inicio de la respuesta debe traer el cambio que se acaba de guardar');
+  const sin = cambio('Natalia Ospina');
+  assert.equal(sin.ok, true);
+  assert.equal(sin.inicio, undefined, 'sin pedirlo, la respuesta no cambia de forma');
+  const falla = r('admin.actualizar', { entidad: 'persona', id: 'nadie', cambios: { nombre: 'X' }, conInicio: true }, admin);
+  assert.equal(falla.ok, false);
+  assert.equal(falla.inicio, undefined, 'un error no trae datos');
+  // El ingreso también: validar el código y cargar los datos en una sola ejecución.
+  const correo = 'sergio.maldonado@example.com';
+  reloj += 3_600_000;
+  const codigo = llamar({ accion: 'solicitarCodigo', datos: { correo } }).correo.html.match(/>(\d{6})</)[1];
+  const v = r('verificarCodigo', { correo, codigo, conInicio: true });
+  assert.equal(v.ok, true);
+  assert.equal(v.inicio.usuario.id, 'sergio-maldonado');
+});
+
+test('main lee la auditoría y los códigos enteros solo en las acciones que los consultan', () => {
+  const main = cargarMain();
+  const lecturas = [];
+  const base = libroSimulado(tablas);
+  const libro = {
+    ...base,
+    getTable(nombre) {
+      const t = base.getTable(nombre);
+      if (!t) return t;
+      return { ...t, getRange: () => { lecturas.push(nombre); return t.getRange(); } };
+    },
+  };
+  // La sesión se abre con main, que usa la hora real (las otras pruebas usan un reloj simulado).
+  const llamarMain = (peticion) => JSON.parse(main(libro, JSON.stringify(peticion), entropia()));
+  // Ximena no entra en ninguna otra prueba: ser admin acá no afecta a las demás.
+  const adm = tablas.Administradores;
+  adm.valores.push(adm.columnas.map((c) => ({ persona_id: 'ximena-robledo', activo: true }[c] ?? '')));
+  const correo = 'ximena.robledo@example.com';
+  const pedido = llamarMain({ accion: 'solicitarCodigo', datos: { correo } });
+  assert.ok(lecturas.includes('Codigos'), 'pedir un código sí lee los códigos');
+  const codigo = pedido.correo.html.match(/>(\d{6})</)[1];
+  const ingreso = llamarMain({ accion: 'verificarCodigo', datos: { correo, codigo } }).respuesta;
+  assert.equal(ingreso.ok, true, JSON.stringify(ingreso));
+  const admin = ingreso.token;
+  const antes = tablas.Auditoria.valores.length;
+  lecturas.length = 0;
+  const s = JSON.parse(main(libro, JSON.stringify({
+    accion: 'admin.actualizar', token: admin,
+    datos: { entidad: 'persona', id: 'natalia-ospina', cambios: { area: 'QA (prueba)' } },
+  }), entropia()));
+  assert.equal(s.respuesta.ok, true, JSON.stringify(s.respuesta));
+  assert.ok(!lecturas.includes('Auditoria'), 'la auditoría no se lee entera para un cambio');
+  assert.ok(!lecturas.includes('Codigos'), 'los códigos no se leen enteros fuera del ingreso');
+  assert.ok(lecturas.includes('Personas'));
+  const t = tablas.Auditoria;
+  assert.equal(t.valores.length, antes + 1, 'el cambio debe quedar auditado igual');
+  assert.equal(t.valores[antes][t.columnas.indexOf('entidad_id')], 'natalia-ospina', 'la fila nueva respeta las columnas');
+  lecturas.length = 0;
+  const aud = JSON.parse(main(libro, JSON.stringify({ accion: 'admin.auditoria', token: admin, datos: {} }), entropia()));
+  assert.equal(aud.respuesta.ok, true);
+  assert.ok(lecturas.includes('Auditoria'), 'la pantalla de Auditoría sí la lee');
+  assert.equal(aud.respuesta.filas[0].entidad_id, 'natalia-ospina');
+  adm.valores.pop();
+});
+
 /* ------------------------------------------------------------ importación */
 
 test('importar un Excel: niveles, notas, par, plan y aprobación; reimportar reemplaza', () => {

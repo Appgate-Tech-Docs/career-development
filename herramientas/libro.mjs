@@ -63,6 +63,8 @@ export function libroSimulado(tablas) {
       if (!t) return undefined;
       return {
         getHeaderRowRange: () => rango([t.columnas]),
+        // La tabla entera, como Table.getRange() en Excel: cabecera y filas.
+        getRange: () => rango([t.columnas, ...t.valores]),
         getRangeBetweenHeaderAndTotal: () => rango(t.valores),
         getRowCount: () => t.valores.length,
         addRows: (_i, valores) => { t.valores.push(...valores.map((f) => [...f])); },

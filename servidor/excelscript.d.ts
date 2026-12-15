@@ -11,6 +11,8 @@ declare namespace ExcelScript {
   }
   interface Table {
     getHeaderRowRange(): Range;
+    /** La tabla entera: cabecera, filas y fila de totales si la hay. */
+    getRange(): Range;
     getRangeBetweenHeaderAndTotal(): Range;
     getRowCount(): number;
     addRows(index?: number, values?: (string | number | boolean)[][]): void;

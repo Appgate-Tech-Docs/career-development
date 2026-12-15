@@ -231,6 +231,10 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
   // motor trabaja en memoria y anota lo que hay que escribir, y al final se
   // escribe.
   const libro: { [tabla: string]: { columnas: string[]; valores: Valor[][] } } = {};
+  // La acción decide qué bitácoras hace falta leer enteras. Si la petición no
+  // se entiende, se lee todo y el motor responde el error como siempre.
+  let accion = '';
+  try { accion = texto(leerPeticion(peticion).accion); } catch { accion = ''; }
   for (const nombre of TABLAS) {
     let t = workbook.getTable(nombre);
     // Las tablas que llegaron después del primer libro se crean solas la
@@ -244,9 +248,16 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
       t.setName(nombre);
     }
     if (!t) continue;   // el motor responde "Falta la tabla" si la necesita
-    const columnas = t.getHeaderRowRange().getValues()[0].map((c) => String(c));
-    const valores = t.getRowCount() > 0 ? t.getRangeBetweenHeaderAndTotal().getValues() : [];
-    libro[nombre] = { columnas, valores };
+    // Cada lectura es un viaje al libro, y es lo que más tarda. Antes eran
+    // tres por tabla (cabecera, conteo y filas); ahora es una: la tabla
+    // entera, y la primera fila es la cabecera. Una tabla sin filas trae una
+    // fila en blanco, que el motor ya ignora (no tiene id).
+    if (soloCabecera(nombre, accion)) {
+      libro[nombre] = { columnas: t.getHeaderRowRange().getValues()[0].map((c) => String(c)), valores: [] };
+      continue;
+    }
+    const todo = t.getRange().getValues();
+    libro[nombre] = { columnas: (todo[0] ?? []).map((c) => String(c)), valores: todo.slice(1) };
   }
 
   const celdas: { tabla: string; fila: number; columna: number; valor: Valor }[] = [];
@@ -283,6 +294,21 @@ const TABLAS = [
   'Codigos', 'Sesiones', 'Auditoria', 'SugerenciasIA',
 ];
 
+/**
+ * Bitácoras que crecen con cada ingreso y cada cambio y que casi ninguna
+ * acción consulta: el resto solo les agrega filas, y para eso basta la
+ * cabecera. Leerlas enteras en cada llamada hacía el portal más lento cada mes.
+ */
+const LECTORES_COMPLETOS: { [tabla: string]: string[] } = {
+  Auditoria: ['admin.auditoria'],
+  Codigos: ['solicitarCodigo', 'verificarCodigo'],
+};
+
+function soloCabecera(tabla: string, accion: string): boolean {
+  const lectores = LECTORES_COMPLETOS[tabla];
+  return Boolean(lectores) && accion !== '' && lectores.indexOf(accion) < 0;
+}
+
 /** Columnas de las tablas que `main` crea si el libro todavía no las tiene. */
 const CREAR_SI_FALTA: { [tabla: string]: string[] } = {
   SugerenciasIA: [
@@ -315,7 +341,34 @@ function ejecutar(fuente: Fuente, cuerpo: string, entropia: string, ahora: numbe
   return JSON.stringify(salida);
 }
 
+/**
+ * Acciones que, si el navegador lo pide (`datos.conInicio`), devuelven en la
+ * misma respuesta lo que devolvería `inicio`. Antes el navegador guardaba y
+ * después pedía todo otra vez: dos ejecuciones del flujo, el doble de espera.
+ */
+const CON_INICIO = [
+  'verificarCodigo', 'guardarEvaluacion', 'elegirPar', 'aprobarEvaluacion',
+  'admin.actualizar', 'admin.modelo', 'admin.crear', 'admin.cargoHabilidad', 'admin.par',
+  'admin.administrador', 'admin.anularEvaluacion', 'admin.reabrirEvaluacion',
+];
+
 function despachar(ctx: Contexto, p: Peticion): Salida {
+  const salida = despacharAccion(ctx, p);
+  const r = salida.respuesta;
+  const accion = texto(p.accion);
+  if (r.ok && p.datos?.conInicio === true && CON_INICIO.indexOf(accion) >= 0) {
+    // Con lo que esta misma ejecución acaba de cambiar: el contexto ya lo tiene
+    // en memoria. Si falla, no se pierde el guardado: el navegador pide
+    // `inicio` aparte, como antes.
+    try {
+      const token = accion === 'verificarCodigo' ? texto(r.token) : texto(p.token);
+      r.inicio = inicio(ctx, sesionValida(ctx, token));
+    } catch { /* sin inicio en la respuesta */ }
+  }
+  return salida;
+}
+
+function despacharAccion(ctx: Contexto, p: Peticion): Salida {
   const accion = texto(p.accion);
   const d = p.datos ?? {};
   const sinCorreo = (r: Respuesta): Salida => ({ respuesta: r, correo: null });
@@ -1844,8 +1897,10 @@ function pedirSugerenciaIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
 
   // Tope por persona y hora: cada sugerencia cuesta una llamada al modelo.
   const tope = ctx.numero('ia_max_hora', 40);
-  const recientes = ctx.filas('Auditoria').filter((a) => texto(a.actor_id) === u.id && texto(a.accion) === 'ia.solicitud'
-    && Number(a.ts) > ctx.ahora - 3600000).length;
+  // Se cuenta en la cola de la IA y no en la auditoría: así esta acción no
+  // obliga a leer la auditoría entera, que es la tabla que más crece.
+  const recientes = ctx.filas('SugerenciasIA').filter((x) => texto(x.pedida_por) === u.id
+    && Number(x.ts_pedida) > ctx.ahora - 3600000).length;
   if (recientes >= tope) fallar('limite', 'Pediste muchas sugerencias en la última hora. Intenta más tarde.');
 
   const { fila, nueva } = encolarIA(ctx, u, p, skillId, 'prioridad', verdadero(d.otra));
