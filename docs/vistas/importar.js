@@ -422,7 +422,10 @@ function extraer(libro, archivo) {
   }
   // A quién corresponde: por el nombre del Excel o, si está vacío, por el del archivo.
   const buscado = normalizar(l.nombre || archivo.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
-  l.personaId = personas().find((p) => buscado && (normalizar(p.nombre) === buscado || buscado.includes(normalizar(p.nombre))))?.id ?? '';
+  // Solo personas activas, las mismas que ofrece la lista: antes una inactiva
+  // quedaba elegida por dentro mientras la lista decía «Elige a la persona».
+  l.personaId = personas().filter((p) => p.activo !== false)
+    .find((p) => buscado && (normalizar(p.nombre) === buscado || buscado.includes(normalizar(p.nombre))))?.id ?? '';
   resolver(l);
   return l;
 }
