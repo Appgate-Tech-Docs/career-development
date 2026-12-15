@@ -43,7 +43,7 @@ export function vistaInicio({ sesion }) {
       ${!abierta && ronda() ? bloqueRondaCerrada(p) : ''}
       ${auto && auto.estado !== 'enviada' ? bloqueAutoevaluacion(p, auto) : ''}
       ${esLider ? bloqueEquipo(p.id, { primaria: primaria === 'equipo', abierta }) : ''}
-      ${bloquePares(tareas)}
+      ${bloquePares(p, tareas, abierta)}
       ${p.cargo_id ? bloquePerfil(p.id, auto, { primaria: !primaria && !tareas.length }) : ''}
       ${esAdmin ? bloqueAdmin() : ''}
       ${sinNada(p, { esLider, esAdmin, tareas }) ? bloqueSinCargo() : ''}
@@ -137,26 +137,37 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
 
 /* ---------------------------------------------------------------- pares */
 
-function bloquePares(tareas) {
-  const pares = tareas.filter((t) => t.tipo === 'par');
+// Las enviadas siguen en la lista mientras la ronda esté abierta: el mensaje
+// al enviar dice que se pueden cambiar hasta que el líder apruebe, y sin la
+// fila no había por dónde volver a abrirlas. El par no sabe si el líder ya
+// aprobó (eso no se le cuenta); si lo hizo, el servidor rechaza el cambio con
+// un mensaje claro.
+function bloquePares(p, tareas, abierta) {
+  const faltan = tareas.filter((t) => t.tipo === 'par').length;
+  const pares = abierta
+    ? (p.evalua_como_par ?? []).map((id) => persona(id)).filter((x) => x?.cargo_id)
+    : [];
   if (!pares.length) return '';
   return `
     <section class="section" aria-labelledby="t-pares">
       <div class="section__head">
-        <h2 class="section__title" id="t-pares">Te pidieron evaluar como par <span class="badge badge--warning">${pares.length}</span></h2>
+        <h2 class="section__title" id="t-pares">Te pidieron evaluar como par ${faltan
+          ? `<span class="badge badge--warning">${faltan} por hacer</span>`
+          : `<span class="badge badge--success">${pares.length === 1 ? 'Enviada' : 'Todas enviadas'}</span>`}</h2>
       </div>
-      <p class="section__note">Califica solo lo que has visto trabajando con cada persona.</p>
+      <p class="section__note">Califica solo lo que has visto trabajando con cada persona. Puedes cambiar lo que enviaste hasta que su líder apruebe la evaluación.</p>
       <ul class="tareas">
-        ${pares.map((t) => {
-          const est = estadoEvaluacion(t.personaId, 'Peer');
+        ${pares.map((x) => {
+          const est = estadoEvaluacion(x.id, 'Peer');
+          const accion = { enviada: 'Revisar', borrador: 'Continuar' }[est.estado] ?? 'Evaluar';
           return `
           <li class="tareas__fila">
             <span class="tareas__quien">
-              <b>${esc(persona(t.personaId)?.nombre ?? '')}</b>
-              <span class="text-sm text-muted">${esc(cargo(persona(t.personaId)?.cargo_id)?.nombre ?? '')}</span>
+              <b>${esc(x.nombre)}</b>
+              <span class="text-sm text-muted">${esc(cargo(x.cargo_id)?.nombre ?? '')}</span>
             </span>
-            ${estadoTareaHtml(est, preguntasDe(t.personaId).length)}
-            <a class="btn btn--secondary btn--sm" href="${esc(t.ruta)}">${est.estado === 'borrador' ? 'Continuar' : 'Evaluar'}<span class="sr-only"> a ${esc(persona(t.personaId)?.nombre ?? '')}</span></a>
+            ${estadoTareaHtml(est, preguntasDe(x.id).length)}
+            <a class="btn btn--secondary btn--sm" href="#/evaluar/${esc(x.id)}">${accion}<span class="sr-only"> la evaluación de ${esc(x.nombre)}</span></a>
           </li>`;
         }).join('')}
       </ul>
