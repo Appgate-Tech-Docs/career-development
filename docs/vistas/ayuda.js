@@ -27,7 +27,13 @@
    ========================================================================= */
 
 import { esc, icon, sincronizarScrollables } from '../lib/ui.js';
-import { CORREO_AYUDA } from '../config.js';
+import { CORREO_AYUDA, CANAL_CODIGO } from '../config.js';
+
+// Por dónde llega el código: el manual dice lo mismo que la pantalla de ingreso.
+const POR_TEAMS = CANAL_CODIGO === 'teams';
+const DONDE_BUSCAR = POR_TEAMS
+  ? 'Búscalo en Teams, en el chat con Power Automate. Si no usas Teams, llega a tu correo; revisa también el correo no deseado.'
+  : 'Revisa la carpeta de correo no deseado.';
 
 const IMG = (n) => `ayuda/img/${n}.jpg`;
 
@@ -43,16 +49,18 @@ const TAREAS = [
     titulo: 'Entrar', para: 'Abrir la herramienta con tu correo, sin contraseña.',
     pasos: [
       'Escribe tu correo de la empresa y elige <b>Enviar código</b>.',
-      'Abre tu correo: te llega un código de 6 números. Escríbelo y elige <b>Entrar</b>.',
+      POR_TEAMS
+        ? 'Abre Teams: te llega un código de 6 números en un chat con <b>Power Automate</b>. Escríbelo y elige <b>Entrar</b>.'
+        : 'Abre tu correo: te llega un código de 6 números. Escríbelo y elige <b>Entrar</b>.',
       'Tu sesión dura 8 horas. Si vence, pides otro código y sigues donde estabas.',
     ],
     img: 'entrar', marca: [33, 34, 33, 26], alt: 'Pantalla de ingreso. Marcados: el campo del código y el botón Entrar.',
-    aviso: { texto: 'El código vale 10 minutos. Si no llega, revisa la carpeta de correo no deseado.', peligro: true },
+    aviso: { texto: `El código vale 10 minutos. Si no llega: ${DONDE_BUSCAR.charAt(0).toLowerCase()}${DONDE_BUSCAR.slice(1)}`, peligro: true },
     pregunta: {
       texto: 'El código no llegó. ¿Qué haces primero?',
       opciones: [
-        { t: 'Pido varios códigos seguidos.', ok: false, por: 'Cada código nuevo anula el anterior, y hay un límite por hora. Primero revisa el correo no deseado.' },
-        { t: 'Reviso la carpeta de correo no deseado.', ok: true, por: 'Es lo más común. Si tampoco está ahí, pide otro después de un minuto.' },
+        { t: 'Pido varios códigos seguidos.', ok: false, por: `Cada código nuevo anula el anterior, y hay un límite por hora. Primero ${POR_TEAMS ? 'búscalo en el chat de Power Automate en Teams' : 'revisa el correo no deseado'}.` },
+        { t: POR_TEAMS ? 'Lo busco en Teams, en el chat con Power Automate.' : 'Reviso la carpeta de correo no deseado.', ok: true, por: 'Es lo más común. Si tampoco está ahí, pide otro después de un minuto.' },
       ],
     },
   },
@@ -588,7 +596,9 @@ const TAREAS_ADMIN = [
 ];
 
 const COMPLEJIDAD = [
-  ['Entrar', 'Baja', 'El código va a correo no deseado; vence a los 10 minutos.'],
+  ['Entrar', 'Baja', POR_TEAMS
+    ? 'El código llega en un chat nuevo de Power Automate que se confunde con otro aviso; vence a los 10 minutos.'
+    : 'El código va a correo no deseado; vence a los 10 minutos.'],
   ['Autoevaluación', 'Media', 'Una nota por habilidad del cargo. Con nota menor a 3 pide comentario. Lo no enviado vive en un solo navegador, y «Salir» a la mitad lo borra.'],
   ['Evaluar a un compañero', 'Media', 'No hay opción «no lo he visto» y el 1 es la nota más baja: se pide la nota que se pueda respaldar.'],
   ['Leer el resultado', 'Media', 'Dos resultados: nivel (40 a 100) y desempeño (1 a 5). Las notas aparecen solo cuando el líder aprueba, y eso genera dudas.'],
