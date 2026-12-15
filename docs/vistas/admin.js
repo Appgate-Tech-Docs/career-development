@@ -973,6 +973,19 @@ function faltantesRonda() {
   return { personas: conCargo.length, sinAuto, sinLider };
 }
 
+// Límites de los ajustes numéricos. Sin ellos se podía guardar, por ejemplo,
+// 0 sugerencias de IA por hora (la IA quedaba apagada para todos los líderes)
+// o una sesión de 0 horas (nadie podía entrar).
+const RANGO_CONFIG = {
+  sesion_horas: [1, 24],
+  codigo_minutos: [1, 60],
+  codigo_intentos: [1, 10],
+  codigo_espera_segundos: [0, 600],
+  codigo_max_hora: [1, 30],
+  ia_max_hora: [1, 500],
+  ia_al_aprobar: [0, 20],
+};
+
 const FECHAS = new Set(['ronda_inicio', 'ronda_cierre']);
 const DE_RONDA = ['ronda_nombre', 'ronda_inicio', 'ronda_cierre'];
 const fechaLegible = (v) => {
@@ -1080,6 +1093,9 @@ export function vistaAdminRonda() {
             { nombre: 'cierre', etiqueta: 'Cierre previsto', tipo: 'fecha' },
           ],
           motivoObligatorio: true,
+          validar: (v) => ({
+            cierre: v.inicio && v.cierre && v.cierre < v.inicio ? 'El cierre no puede ser antes del inicio.' : '',
+          }),
           textoBoton: 'Empezar la ronda nueva',
           peligro: true,
           async alGuardar(v, motivo) {
@@ -1104,6 +1120,22 @@ export function vistaAdminRonda() {
           lede: c.nota,
           campos: [{ nombre: 'valor', etiqueta, obligatorio: true, max: 300, numerico, tipo: FECHAS.has(c.clave) ? 'fecha' : undefined }],
           valores: { valor: c.valor },
+          validar: ({ valor }) => {
+            const rango = RANGO_CONFIG[c.clave];
+            const n = Number(valor);
+            if (rango && valor !== '' && Number.isFinite(n) && (!Number.isInteger(n) || n < rango[0] || n > rango[1])) {
+              return { valor: `Escribe un número entero entre ${rango[0]} y ${rango[1]}.` };
+            }
+            // El cierre no puede quedar antes del inicio, ni el inicio después del cierre.
+            const otra = (k) => config.find((x) => x.clave === k)?.valor ?? '';
+            if (c.clave === 'ronda_cierre' && valor && otra('ronda_inicio') && valor < otra('ronda_inicio')) {
+              return { valor: `El cierre no puede ser antes del inicio (${fechaLegible(otra('ronda_inicio'))}).` };
+            }
+            if (c.clave === 'ronda_inicio' && valor && otra('ronda_cierre') && valor > otra('ronda_cierre')) {
+              return { valor: `El inicio no puede ser después del cierre (${fechaLegible(otra('ronda_cierre'))}).` };
+            }
+            return {};
+          },
           async alGuardar(v, motivo) {
             await actualizar('config', c.clave, { valor: numerico ? Number(v.valor) : v.valor }, motivo);
             toast('Ajuste guardado.', 'success');
