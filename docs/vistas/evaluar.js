@@ -175,8 +175,10 @@ export function vistaEvaluar({ sesion, params }) {
         },
 
         mensajeFinal: (n) => `Se guardaron tus ${n} notas. Puedes volver a abrir esta `
-          + `evaluación y cambiarla hasta que ${rol === 'Leader' ? 'la apruebes' : 'el líder la apruebe'}.`
-          + (rol === 'Employee' ? ' Verás tus resultados cuando tu líder la apruebe.' : ''),
+          + `evaluación y cambiarla hasta que ${{
+            Leader: 'la apruebes.',
+            Employee: 'tu líder la apruebe; entonces verás tus resultados.',
+          }[rol] ?? 'el líder la apruebe.'}`,
 
         onFinish: () => {
           toast('Evaluación enviada.', 'success');
