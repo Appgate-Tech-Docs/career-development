@@ -97,10 +97,16 @@ export async function resolver({ conservar = false, enfocar = null } = {}) {
   if (actual.limpiar) actual.limpiar();
 
   const scroll = window.scrollY;
-  const foco = enfocar ?? (conservar ? selectorDe(document.activeElement) : null);
+  // Qué tenía el foco se anota justo antes de reemplazar el contenido, no
+  // aquí: tras guardar en un diálogo, la vista se arma mientras el diálogo se
+  // cierra y devuelve el foco a su botón «Editar». Anotado antes, el foco era
+  // el botón «Guardando…» del diálogo y se perdía al repintar.
+  let foco = enfocar;
+  const anotarFoco = () => { if (conservar && !foco) foco = selectorDe(document.activeElement); };
   if (!conservar) contenedor.innerHTML = '<div class="skeleton skeleton--kpi" aria-hidden="true"></div>';
   try {
     const salida = await encontrada.vista({ ...contexto, params: encontrada.params });
+    anotarFoco();
     if (typeof salida === 'string') contenedor.innerHTML = salida;
     else if (salida?.html !== undefined) {
       contenedor.innerHTML = salida.html;
@@ -109,6 +115,7 @@ export async function resolver({ conservar = false, enfocar = null } = {}) {
     }
   } catch (error) {
     console.error(error);
+    anotarFoco();
     contenedor.innerHTML = `
       <div class="page-header"><h1 class="page-header__title">No se pudo abrir esta pantalla</h1></div>
       <div class="callout callout--danger" role="alert">
@@ -119,7 +126,12 @@ export async function resolver({ conservar = false, enfocar = null } = {}) {
   if (conservar) {
     window.scrollTo({ top: scroll, behavior: 'instant' });
     const destino = foco ? contenedor.querySelector(foco) : null;
-    if (destino && !document.querySelector('dialog[open]')) destino.focus({ preventScroll: true });
+    if (!document.querySelector('dialog[open]')) {
+      if (destino) destino.focus({ preventScroll: true });
+      // Si el control ya no existe (la persona desactivada sale de la lista),
+      // el foco no se queda en <body>: va al contenido, sin mover la página.
+      else if (!document.activeElement || document.activeElement === document.body) contenedor.focus({ preventScroll: true });
+    }
   } else {
     // El foco va al contenido: sin esto, quien navega con teclado o lector de
     // pantalla se queda en el enlace del menú y no sabe que la pantalla cambió.
