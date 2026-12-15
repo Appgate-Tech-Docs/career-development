@@ -102,7 +102,11 @@ export async function resolver({ conservar = false, enfocar = null } = {}) {
   // cierra y devuelve el foco a su botón «Editar». Anotado antes, el foco era
   // el botón «Guardando…» del diálogo y se perdía al repintar.
   let foco = enfocar;
-  const anotarFoco = () => { if (conservar && !foco) foco = selectorDe(document.activeElement); };
+  // Un control dentro de un diálogo no cuenta: el diálogo se cierra y el foco
+  // vuelve por su cuenta al botón que lo abrió.
+  const anotarFoco = () => {
+    if (conservar && !foco && !document.activeElement?.closest('dialog')) foco = selectorDe(document.activeElement);
+  };
   if (!conservar) contenedor.innerHTML = '<div class="skeleton skeleton--kpi" aria-hidden="true"></div>';
   try {
     const salida = await encontrada.vista({ ...contexto, params: encontrada.params });

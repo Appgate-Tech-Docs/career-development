@@ -17,6 +17,7 @@ import {
   catalogo, actualizarSkill, crearSkill, auditoria, NIVEL_ES, CATEGORIAS, cargos,
 } from '../lib/almacen.js';
 import { subnavAdmin, ACCIONES, campoLegible, cambioHtml } from './admin.js';
+import { selectorDe } from '../lib/ruteo.js';
 
 // Fuera de la vista: guardar repinta la pantalla, y los filtros tienen que sobrevivir.
 const filtro = { texto: '', tipo: '', departamento: '', soloIncompletas: false };
@@ -117,6 +118,13 @@ export function vistaCatalogo({ sesion }) {
       bindModal(modal);
 
       let editandoId = null;
+      // El botón que abrió el formulario, como selector: al guardar, la pantalla
+      // se repinta y el botón original ya no existe; se busca el nuevo.
+      let volverA = null;
+      const devolverFoco = () => {
+        const destino = volverA ? document.querySelector(volverA) : null;
+        (destino ?? document.getElementById('contenido'))?.focus({ preventScroll: Boolean(destino) });
+      };
 
       const pintar = () => {
         const lista = filtrar();
@@ -174,6 +182,7 @@ export function vistaCatalogo({ sesion }) {
 
       function abrir(id) {
         editandoId = id;
+        volverA = selectorDe(document.activeElement);
         const s = id ? catalogo().find((x) => x.id === id) : null;
         clearFieldErrors(modal);
 
@@ -231,6 +240,8 @@ export function vistaCatalogo({ sesion }) {
         }
 
         closeModal(modal);
+        // Después del repintado que dispara el guardado, no antes.
+        setTimeout(devolverFoco, 0);
         toast(editandoId
           ? `«${datos.nombre}» actualizada.`
           : `«${datos.nombre}» agregada al catálogo.`, 'success');
