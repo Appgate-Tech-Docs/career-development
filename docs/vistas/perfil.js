@@ -359,6 +359,59 @@ function formularioPar(p, pr, par, { actual }) {
   };
 }
 
+/* ------------------------------------- aviso al salir sin pulsar «Elegir» */
+
+// Quien escoge a alguien en la lista y no pulsa «Elegir» cree que ya quedó:
+// no se guardó nada. Al salir de la pantalla se le recuerda. Mismo patrón que
+// el plan (vistas/plan.js): los enlaces internos se frenan en la captura,
+// antes de que cambie el hash; recargar o cerrar usa el aviso del navegador.
+let parPendiente = null;   // { form, sel, enviar, guardado, hash } del perfil montado
+let guardiaParInstalada = false;
+
+/** Nombre de la persona escogida y no guardada, o null si no hay nada pendiente. */
+function eleccionSinGuardar() {
+  const v = parPendiente;
+  if (!v?.form.isConnected || v.form.hidden) return null;
+  const { sel } = v;
+  if (!sel.value || sel.value === v.guardado()) return null;
+  return sel.selectedOptions[0]?.textContent.split(' · ')[0] ?? '';
+}
+
+function instalarGuardiaPar() {
+  if (guardiaParInstalada) return;
+  guardiaParInstalada = true;
+  document.addEventListener('click', async (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest?.('a[href^="#/"]');
+    if (!a || a.target === '_blank') return;
+    const destino = a.getAttribute('href');
+    const nombre = eleccionSinGuardar();
+    if (nombre === null || destino === parPendiente.hash) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const v = parPendiente;
+    const cambio = Boolean(v.guardado());
+    const salir = await confirmar({
+      titulo: cambio ? 'No guardaste el cambio de par' : 'No elegiste el par todavía',
+      cuerpo: `Seleccionaste a ${nombre}, pero falta pulsar «${cambio ? 'Guardar el cambio' : 'Elegir'}». Si sales ahora, no se guarda.`,
+      aceptar: 'Salir sin guardar', cancelar: 'Volver al par', peligro: true,
+    });
+    if (salir) {
+      parPendiente = null;
+      location.hash = destino;
+      return;
+    }
+    // De vuelta en el paso del par, con el foco en el botón que falta pulsar.
+    if (v.form.isConnected) {
+      v.form.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      v.enviar.focus({ preventScroll: true });
+    }
+  }, true);
+  window.addEventListener('beforeunload', (e) => {
+    if (eleccionSinGuardar() !== null) { e.preventDefault(); e.returnValue = ''; }
+  });
+}
+
 function conectarProceso(raiz, p) {
   // Después de guardar, la pantalla se repinta en el mismo lugar con el foco en
   // el título de los pasos: antes saltaba al inicio de la página.
@@ -380,6 +433,8 @@ function conectarProceso(raiz, p) {
     };
     sel.addEventListener('change', sincronizar);
     sincronizar();
+    parPendiente = { form, sel, enviar, guardado, hash: `#/persona/${p.id}` };
+    instalarGuardiaPar();
 
     cambiar?.addEventListener('click', () => {
       const abrir = form.hidden;
