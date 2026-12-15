@@ -157,6 +157,9 @@ function campoHtml(c, valor, pre) {
 function abrirFormulario({
   titulo, lede = '', contenido = '', campos = [], valores = {}, conMotivo = true,
   motivoObligatorio = false, textoBoton = 'Guardar', peligro = false, alGuardar,
+  // Por qué se pide el motivo. Lo de «afecta a mucha gente» solo es cierto en
+  // la ronda y las fórmulas; al anular una evaluación sonaba exagerado.
+  motivoPorQue = 'la auditoría debe explicar este cambio.',
   volverA: volverAPedido = null, textoEspera = 'Guardando…', validar = null,
 }) {
   const pre = `fm${++secuencia}`;
@@ -237,7 +240,7 @@ function abrirFormulario({
     const campoMotivo = conMotivo ? form.querySelector('[data-campo="__motivo"]') : null;
     const motivo = campoMotivo ? campoMotivo.value.trim() : '';
     if (motivoObligatorio && !motivo) {
-      setFieldError(campoMotivo, 'Escribe el motivo: este cambio afecta a mucha gente y la auditoría debe explicarlo.');
+      setFieldError(campoMotivo, `Escribe el motivo: ${motivoPorQue}`);
       falla = falla ?? campoMotivo;
     }
     if (falla) { falla.focus(); return; }
@@ -915,6 +918,7 @@ export function vistaAdminPares() {
             textoBoton: 'Anular',
             peligro: true,
             motivoObligatorio: true,
+          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
             async alGuardar(_v, motivo) {
               await anularEvaluacion(id, evaluador, rol, motivo);
               toast(`Evaluación de ${nombreDe(evaluador)} anulada.`, 'success', {
@@ -1074,6 +1078,7 @@ export function vistaAdminRonda() {
             : 'Las personas podrán enviar y cambiar evaluaciones.',
           contenido: abierta ? listaFaltan : '',
           motivoObligatorio: abierta,
+          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
           textoBoton: abierta ? 'Cerrar la ronda' : 'Abrir la ronda',
           peligro: abierta,
           async alGuardar(_v, motivo) {
@@ -1093,6 +1098,7 @@ export function vistaAdminRonda() {
             { nombre: 'cierre', etiqueta: 'Cierre previsto', tipo: 'fecha' },
           ],
           motivoObligatorio: true,
+          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
           validar: (v) => ({
             cierre: v.inicio && v.cierre && v.cierre < v.inicio ? 'El cierre no puede ser antes del inicio.' : '',
           }),
@@ -1420,6 +1426,7 @@ export function vistaAdminFormulas() {
           campos,
           valores,
           motivoObligatorio: true,
+          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
           textoBoton: 'Guardar y recalcular',
           textoEspera: 'Recalculando…',
           async alGuardar(v, motivo) {
@@ -1438,6 +1445,7 @@ export function vistaAdminFormulas() {
           lede: 'Los resultados de todas las personas se recalculan con estos valores:',
           contenido: `<ul class="cambios-lista">${filas.map(([q, a]) => `<li>${esc(q)}: <b>${esc(a || '—')}</b></li>`).join('')}</ul>`,
           motivoObligatorio: true,
+          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
           textoBoton: 'Volver al valor del V6',
           textoEspera: 'Recalculando…',
           // Este botón desaparece al volver al V6: el foco queda en «Cambiar».
