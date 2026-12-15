@@ -707,10 +707,16 @@ export function vistaAdminCargos() {
         sincronizarScrollables(det);
       };
 
+      // Un cargo que llega abierto se pinta una sola vez. El navegador dispara
+      // `toggle` también al montar un <details open>, y ese segundo pintado
+      // borraba el botón «Editar cargo» justo cuando recibía el foco al cerrar
+      // el diálogo: el foco caía en <body>.
+      const pintados = new WeakSet();
+      const pintarUnaVez = (det) => { if (!pintados.has(det)) { pintados.add(det); pintarCuerpo(det); } };
       raiz.querySelectorAll('details.cargo').forEach((det) => {
-        if (det.open) pintarCuerpo(det);
+        if (det.open) pintarUnaVez(det);
         det.addEventListener('toggle', () => {
-          if (det.open) { cargosAbiertos.add(det.dataset.cargo); pintarCuerpo(det); }
+          if (det.open) { cargosAbiertos.add(det.dataset.cargo); pintarUnaVez(det); }
           else cargosAbiertos.delete(det.dataset.cargo);
         });
       });
