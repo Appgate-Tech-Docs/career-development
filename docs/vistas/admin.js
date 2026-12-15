@@ -157,7 +157,7 @@ function campoHtml(c, valor, pre) {
 function abrirFormulario({
   titulo, lede = '', contenido = '', campos = [], valores = {}, conMotivo = true,
   motivoObligatorio = false, textoBoton = 'Guardar', peligro = false, alGuardar,
-  volverA: volverAPedido = null, textoEspera = 'Guardando…',
+  volverA: volverAPedido = null, textoEspera = 'Guardando…', validar = null,
 }) {
   const pre = `fm${++secuencia}`;
   // Quien abre puede indicar a dónde volver si su botón desaparece al guardar.
@@ -223,6 +223,14 @@ function abrirFormulario({
       if (c.obligatorio && !v) { setFieldError(control, 'Este campo es obligatorio.'); falla = falla ?? control; }
       if (c.numerico && v !== '' && !Number.isFinite(Number(v))) { setFieldError(control, 'Escribe un número.'); falla = falla ?? control; }
       leidos[c.nombre] = v;
+    }
+    // Reglas entre campos o de formato que no necesitan al servidor: su
+    // respuesta tarda medio minuto y no hay por qué esperarla para esto.
+    for (const [nombre, mensaje] of Object.entries(validar?.(leidos) ?? {})) {
+      const control = form.querySelector(`[data-campo="${nombre}"]`);
+      if (!control || !mensaje) continue;
+      setFieldError(control, mensaje);
+      falla = falla ?? control;
     }
     // Todos los errores a la vez: corregir uno y descubrir el siguiente al
     // volver a enviar es una vuelta de más.
@@ -400,6 +408,10 @@ function editarPersona(p, sesion) {
     campos: camposPersona(p, sesion),
     valores: p ? { ...p, admin: Boolean(p.admin) } : { activo: true, oculto: false, admin: false },
     conMotivo: Boolean(p),
+    // La misma regla del servidor (servidor/motor.ts), para no esperar su respuesta.
+    validar: (v) => ({
+      correo: v.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.correo) ? 'El correo no tiene un formato válido.' : '',
+    }),
     async alGuardar(v, motivo) {
       // Persona y rol de administración en una sola llamada: el servidor
       // guarda todo o nada.
@@ -491,6 +503,10 @@ function editarEquipo(e) {
     ],
     valores: e ? { ...e } : { oculto: false },
     conMotivo: Boolean(e),
+    validar: (v) => ({
+      lider_interino_id: v.lider_interino_id && v.lider_interino_id === v.lider_id
+        ? 'El interino tiene que ser otra persona: el titular ya lidera el equipo.' : '',
+    }),
     async alGuardar(v, motivo) {
       if (!e) {
         await crear('equipo', v);
