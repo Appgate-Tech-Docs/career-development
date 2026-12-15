@@ -15,7 +15,7 @@
 import { esc, icon, emptyState, toast } from '../lib/ui.js';
 import { startWizard } from '../lib/wizard.js';
 import {
-  persona, cargo, skill, rolDeEvaluacion, guardarEvaluacion, pendientes, ronda,
+  persona, cargo, skill, rolDeEvaluacion, guardarEvaluacion, pendientes, ronda, abiertaPara,
   respuestasEnviadas, nivelacionDe, guardarNivelacion, progresoDe, notaConComentario,
 } from '../lib/almacen.js';
 import { ir } from '../lib/ruteo.js';
@@ -94,7 +94,7 @@ export function vistaEvaluar({ sesion, params }) {
   const enlaceVolver = `<a class="task-link volver" href="${esc(volver.href)}">
       ${icon('chevronRight', { className: 'rotate-180' })} ${esc(volver.texto)}</a>`;
 
-  if (!ronda()?.abierta) {
+  if (!abiertaPara(evaluado.id)) {
     return {
       html: `
         <div class="page-header">
@@ -244,7 +244,7 @@ export function vistaNivelar({ sesion, params }) {
         })}`,
     };
   }
-  if (!ronda()?.abierta || progresoDe(evaluado.id)?.aprobada) {
+  if (!abiertaPara(evaluado.id) || progresoDe(evaluado.id)?.aprobada) {
     return {
       html: `<div class="page-header">${enlaceVolver}
           <h1 class="page-header__title">Los niveles ya no se pueden cambiar</h1></div>

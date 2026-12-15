@@ -17,7 +17,7 @@ import {
 import {
   equipoExtendido, perfil, cargo, avisosEquipo,
   distribucionPorNivel, brechasPorHabilidad, matrizDeGrupo,
-  ronda, pasoDelLider,
+  ronda, abiertaPara, pasoDelLider,
 } from '../lib/almacen.js';
 import {
   graficaDistribucion, graficaBrechas, graficaMatriz, conectarGraficas,
@@ -157,12 +157,11 @@ function bloquePersonas(perfiles) {
   // pondría arriba a un junior que cumple todo, que es justo quien no necesita
   // atención. Antes que eso, quien tiene un paso de la evaluación esperando al
   // líder: es lo único de la tabla que se resuelve hoy.
-  const abierta = Boolean(ronda()?.abierta);
-  const conPaso = perfiles.map((x) => ({ ...x, paso: pasoDelLider(x.persona.id).paso }));
+  const conPaso = perfiles.map((x) => ({ ...x, paso: pasoDelLider(x.persona.id).paso, abierta: abiertaPara(x.persona.id) }));
   const ordenado = conPaso.sort((a, b) => (
-    Number(pasoPendiente(b.paso, abierta)) - Number(pasoPendiente(a.paso, abierta))
+    Number(pasoPendiente(b.paso, b.abierta)) - Number(pasoPendiente(a.paso, a.abierta))
     || faltante(b.pf) - faltante(a.pf)));
-  const primera = ordenado.find((x) => pasoPendiente(x.paso, abierta));
+  const primera = ordenado.find((x) => pasoPendiente(x.paso, x.abierta));
 
   return `
     <section class="section" aria-labelledby="t-per">

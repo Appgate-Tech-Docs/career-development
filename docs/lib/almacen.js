@@ -179,6 +179,22 @@ export async function recargar() {
 
 export const cargado = () => datos !== null;
 export const ronda = () => datos?.ronda ?? null;
+
+/**
+ * La ronda como la vive una persona: la general con las fechas y el estado de
+ * su área encima (cada área abre y cierra por su cuenta, 15-12-2026). El
+ * servidor ya manda cada área con sus valores efectivos.
+ */
+export function rondaDe(personaId) {
+  const r = ronda();
+  if (!r) return null;
+  const p = persona(personaId);
+  const area = p?.area || cargo(p?.cargo_id)?.area || '';
+  const a = (r.areas ?? []).find((x) => x.area === area);
+  return a ? { ...r, ...a } : { ...r, area };
+}
+export const abiertaPara = (personaId) => Boolean(rondaDe(personaId)?.abierta);
+export const rondaAreas = () => ronda()?.areas ?? [];
 export const catalogo = () => datos?.catalogo ?? [];
 export const skill = (id) => idx.skill.get(id) ?? null;
 export const cargo = (id) => idx.cargo.get(id) ?? null;
@@ -766,11 +782,12 @@ const TAREA_LIDER = {
 export function pendientes(personaId) {
   const p = persona(personaId);
   // Con la ronda cerrada no hay nada que hacer: listar tareas que llevan a
-  // «la ronda está cerrada» es mandar a la persona a un callejón.
-  if (!p || !ronda()?.abierta) return [];
+  // «la ronda está cerrada» es mandar a la persona a un callejón. Cada tarea
+  // mira la ronda del área de la persona evaluada.
+  if (!p) return [];
   const tareas = [];
 
-  if (p.cargo_id && !progresoDe(p.id)?.aprobada && !tieneEvaluacion(p.id, 'Employee')) {
+  if (p.cargo_id && abiertaPara(p.id) && !progresoDe(p.id)?.aprobada && !tieneEvaluacion(p.id, 'Employee')) {
     tareas.push({
       tipo: 'autoevaluacion', ruta: '#/autoevaluacion',
       titulo: 'Tu autoevaluación', detalle: 'Califica de 1 a 5 cómo aplicas cada habilidad de tu cargo.',
@@ -778,14 +795,14 @@ export function pendientes(personaId) {
   }
 
   for (const p2 of reportesDirectos(p.id)) {
-    if (!p2.cargo_id) continue;
+    if (!p2.cargo_id || !abiertaPara(p2.id)) continue;
     const { paso } = pasoDelLider(p2.id);
     if (TAREA_LIDER[paso]) tareas.push({ tipo: 'equipo', paso, personaId: p2.id, ...TAREA_LIDER[paso](p2) });
   }
 
   for (const parId of p.evalua_como_par ?? []) {
     const p2 = persona(parId);
-    if (p2 && p2.cargo_id && !tieneEvaluacion(p2.id, 'Peer')) {
+    if (p2 && p2.cargo_id && abiertaPara(p2.id) && !tieneEvaluacion(p2.id, 'Peer')) {
       tareas.push({
         tipo: 'par', ruta: `#/evaluar/${p2.id}`, personaId: p2.id,
         titulo: `Evaluar a ${p2.nombre} como par`,
@@ -951,6 +968,10 @@ function admin(accion, datosAccion) {
 
 /** El modelo con que se calcula ahora (V6 + lo cambiado en Fórmulas). */
 export const modeloVigente = () => datos?.modelo ?? {};
+
+/** Fechas y estado de un área en la ronda actual: `estado` '' (como la ronda), 'abierta' o 'cerrada'. */
+export const fijarRondaArea = (area, { inicio = '', cierre = '', estado = '' }, motivo = '') =>
+  admin('admin.rondaArea', { area, inicio, cierre, estado, motivo });
 
 /** Cambia una fórmula del modelo, o la vuelve al valor del V6 con `restablecer`. */
 export const cambiarFormula = (clave, valor, motivo, { restablecer = false } = {}) =>

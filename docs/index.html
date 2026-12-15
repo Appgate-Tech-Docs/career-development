@@ -58,7 +58,7 @@
 import { icon, esc, toast, withBusy, confirmar, emptyState } from './lib/ui.js';
 import { ocultarTooltip } from './lib/graficas.js';
 import {
-  iniciar, sesion, salir, ronda, ROLES, pendientes, descartarSesion, borradoresSinEnviar,
+  iniciar, sesion, salir, ronda, rondaDe, ROLES, pendientes, descartarSesion, borradoresSinEnviar,
 } from './lib/almacen.js';
 import { ruta, configurar, iniciarRuteo, ir, resolver } from './lib/ruteo.js';
 import { iniciarRecorrido, cerrarRecorrido, hayRecorrido, yaVioRecorrido, claveDe } from './lib/recorrido.js';
@@ -204,7 +204,9 @@ function programarVisita(hash, opciones) {
 
 function pintarCarcasa() {
   const s = sesion();
-  el('pie-ronda').textContent = s && ronda() ? `Ronda ${ronda().nombre}${ronda().abierta ? '' : ' · cerrada'}` : '';
+  // La ronda como la vive quien entró: con las fechas y el estado de su área.
+  const rp = s && ronda() ? rondaDe(s.persona.id) : null;
+  el('pie-ronda').textContent = rp ? `Ronda ${rp.nombre}${rp.abierta ? '' : ' · cerrada'}${rp.cierre ? ` · cierre ${/^\d{4}-\d{2}-\d{2}$/.test(rp.cierre) ? new Date(`${rp.cierre}T12:00:00`).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' }) : rp.cierre}` : ''}` : '';
   pintarAyuda();
 
   if (!s) {

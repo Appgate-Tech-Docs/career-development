@@ -39,6 +39,8 @@ interface Fuente {
   actualizarCelda(tabla: string, fila: number, columna: number, valor: Valor): void;
   /** Para fuentes en memoria: agrega una columna que el libro no tenía. */
   agregarColumna?(tabla: string, columna: string): void;
+  /** Para fuentes en memoria: crea una tabla que el libro no tenía (en Excel lo hace `main`). */
+  crearTabla?(tabla: string, columnas: string[]): void;
 }
 
 // `teams` es el mismo aviso para un chat de Teams (admite <p> y <b>, no estilos).
@@ -88,7 +90,15 @@ class Contexto {
   tabla(nombre: string): Tabla {
     const hit = this.cache.get(nombre);
     if (hit) return hit;
-    const crudo = this.fuente.leer(nombre);
+    let crudo: { columnas: string[]; valores: Valor[][] };
+    try {
+      crudo = this.fuente.leer(nombre);
+    } catch (e) {
+      const nueva = CREAR_SI_FALTA[nombre];
+      if (!nueva || !this.fuente.crearTabla) throw e;
+      this.fuente.crearTabla(nombre, nueva);
+      crudo = this.fuente.leer(nombre);
+    }
     const columnas = crudo.columnas.map((c) => String(c).trim());
     // Columnas que llegaron después del primer libro: en Excel las crea `main`;
     // en una fuente en memoria se agregan acá, vacías.
@@ -309,7 +319,7 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
 const TABLAS = [
   'Config', 'Modelo', 'Habilidades', 'Cargos', 'CargoHabilidades', 'Equipos', 'Personas',
   'Administradores', 'Pares', 'Nivelacion', 'Evaluaciones', 'Cierres', 'Prioridades',
-  'Codigos', 'Sesiones', 'Auditoria', 'SugerenciasIA',
+  'Codigos', 'Sesiones', 'Auditoria', 'SugerenciasIA', 'RondaAreas',
 ];
 
 /**
@@ -337,6 +347,9 @@ const COLUMNAS_SI_FALTAN: { [tabla: string]: string[] } = {
 
 /** Columnas de las tablas que `main` crea si el libro todavía no las tiene. */
 const CREAR_SI_FALTA: { [tabla: string]: string[] } = {
+  // Calendario de cada área dentro de la ronda (15-12-2026): no toda la
+  // empresa empieza y termina al mismo tiempo. `abierta` vacía = igual que la ronda.
+  RondaAreas: ['area', 'ronda_id', 'inicio', 'cierre', 'abierta', 'ts'],
   SugerenciasIA: [
     'id', 'ronda_id', 'persona_id', 'skill_id', 'estado', 'origen', 'pedida_por', 'ts_pedida',
     'ts_tomada', 'ts_lista', 'intentos', 'sugerencia70', 'sugerencia20', 'cursos', 'error',
@@ -375,7 +388,7 @@ function ejecutar(fuente: Fuente, cuerpo: string, entropia: string, ahora: numbe
 const CON_INICIO = [
   'verificarCodigo', 'guardarEvaluacion', 'elegirPar', 'aprobarEvaluacion',
   'admin.actualizar', 'admin.modelo', 'admin.crear', 'admin.cargoHabilidad', 'admin.par',
-  'admin.administrador', 'admin.anularEvaluacion', 'admin.reabrirEvaluacion',
+  'admin.administrador', 'admin.anularEvaluacion', 'admin.reabrirEvaluacion', 'admin.rondaArea',
 ];
 
 function despachar(ctx: Contexto, p: Peticion): Salida {
@@ -428,6 +441,7 @@ function despacharAccion(ctx: Contexto, p: Peticion): Salida {
     switch (accion) {
       case 'admin.actualizar': return sinCorreo(adminActualizar(ctx, u, d));
       case 'admin.modelo': return sinCorreo(adminModelo(ctx, u, d));
+      case 'admin.rondaArea': return sinCorreo(adminRondaArea(ctx, u, d));
       case 'admin.crear': return sinCorreo(adminCrear(ctx, u, d));
       case 'admin.cargoHabilidad': return sinCorreo(adminCargoHabilidad(ctx, u, d));
       case 'admin.par': return sinCorreo(adminPar(ctx, u, d));
@@ -855,6 +869,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
       inicio: texto(ctx.config('ronda_inicio', '')),
       cierre: texto(ctx.config('ronda_cierre', '')),
       abierta: verdadero(ctx.config('ronda_abierta', true)),
+      areas: calendarioAreas(ctx),
     },
     modelo,
     catalogo,
@@ -974,8 +989,83 @@ function estadoEvaluacion(ctx: Contexto, personaId: string): EstadoEvaluacion {
   };
 }
 
+/* -------------------------------------------------------------------------
+   Calendario por área. La ronda es una sola; cada área puede tener sus
+   fechas y abrir o cerrar por su cuenta. Lo que no define, lo toma de la ronda.
+   ------------------------------------------------------------------------- */
+
+function areaDe(ctx: Contexto, p: Fila): string {
+  const propia = texto(p.area);
+  if (propia) return propia;
+  const c = ctx.filas('Cargos').find((x) => texto(x.id) === texto(p.cargo_id));
+  return c ? texto(c.area) : '';
+}
+
+function filaRondaArea(ctx: Contexto, area: string): Fila | null {
+  let filas: Fila[];
+  try { filas = ctx.filas('RondaAreas'); } catch { return null; }
+  const ronda = rondaActiva(ctx);
+  return filas.find((x) => texto(x.area) === area && texto(x.ronda_id) === ronda) ?? null;
+}
+
+interface RondaDeArea { area: string; inicio: string; cierre: string; abierta: boolean; propia: boolean; estado: string }
+
+function rondaDeArea(ctx: Contexto, area: string): RondaDeArea {
+  const f = area ? filaRondaArea(ctx, area) : null;
+  const estado = f ? texto(f.abierta) : '';
+  return {
+    area,
+    inicio: (f && texto(f.inicio)) || texto(ctx.config('ronda_inicio', '')),
+    cierre: (f && texto(f.cierre)) || texto(ctx.config('ronda_cierre', '')),
+    abierta: estado === '' ? verdadero(ctx.config('ronda_abierta', true)) : verdadero(f ? f.abierta : false),
+    propia: Boolean(f && (texto(f.inicio) || texto(f.cierre) || estado !== '')),
+    estado: estado === '' ? '' : verdadero(f ? f.abierta : false) ? 'abierta' : 'cerrada',
+  };
+}
+
+function rondaAbiertaPara(ctx: Contexto, personaId: string): boolean {
+  const p = persona(ctx, personaId);
+  return rondaDeArea(ctx, p ? areaDe(ctx, p) : '').abierta;
+}
+
+/** Todas las áreas que existen (de personas, cargos y del calendario), con su ronda efectiva. */
+function calendarioAreas(ctx: Contexto): RondaDeArea[] {
+  const areas = new Set<string>();
+  ctx.filas('Personas').forEach((p) => { const a = areaDe(ctx, p); if (a) areas.add(a); });
+  ctx.filas('Cargos').forEach((c) => { if (texto(c.area)) areas.add(texto(c.area)); });
+  try { ctx.filas('RondaAreas').forEach((x) => { if (texto(x.ronda_id) === rondaActiva(ctx) && texto(x.area)) areas.add(texto(x.area)); }); } catch { /* sin tabla */ }
+  return Array.from(areas).sort().map((a) => rondaDeArea(ctx, a));
+}
+
+const FECHA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Fechas y estado de un área en la ronda actual. Vacío = igual que la ronda. */
+function adminRondaArea(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const area = recortar(d.area, 80);
+  if (!area) fallar('datos', 'Falta el área.');
+  const inicio = texto(d.inicio);
+  const cierre = texto(d.cierre);
+  const estado = texto(d.estado);
+  if ((inicio && !FECHA_ISO.test(inicio)) || (cierre && !FECHA_ISO.test(cierre))) fallar('datos', 'Las fechas van como AAAA-MM-DD.');
+  if (inicio && cierre && cierre < inicio) fallar('datos', 'El cierre no puede ser antes del inicio.');
+  if (['', 'abierta', 'cerrada'].indexOf(estado) < 0) fallar('datos', 'Estado inválido.');
+  const ronda = rondaActiva(ctx);
+  const antes = rondaDeArea(ctx, area);
+  const valores: Fila = { inicio, cierre, abierta: estado === '' ? '' : estado === 'abierta', ts: ctx.ahora };
+  const f = filaRondaArea(ctx, area);
+  if (f) { Object.assign(f, valores); ctx.marcar('RondaAreas', f); }
+  else ctx.agregar('RondaAreas', { area, ronda_id: ronda, ...valores });
+  const despues = rondaDeArea(ctx, area);
+  const resumen = (r: RondaDeArea): string => `${r.inicio || '—'} a ${r.cierre || '—'} · ${r.abierta ? 'abierta' : 'cerrada'}${r.estado ? '' : ' (como la ronda)'}`;
+  auditar(ctx, u, {
+    accion: 'ronda-area', entidad: 'config', entidad_id: `ronda·${area}`, entidad_nombre: `Ronda de ${area}`,
+    campo: 'calendario', antes: resumen(antes), despues: resumen(despues), detalle: recortar(d.motivo, 500),
+  });
+  return { ok: true, cambios: 1 };
+}
+
 function exigirAbierta(ctx: Contexto, personaId: string): void {
-  if (!verdadero(ctx.config('ronda_abierta', true))) fallar('ronda', 'La ronda está cerrada: ya no se pueden hacer cambios.');
+  if (!rondaAbiertaPara(ctx, personaId)) fallar('ronda', 'La ronda de esta área está cerrada: ya no se pueden hacer cambios.');
   if (cierreDe(ctx, personaId)) fallar('aprobada', 'Esta evaluación ya está aprobada. Para cambiarla, pide a la administración que la reabra.');
 }
 
@@ -1237,7 +1327,7 @@ function activa(x: Fila): boolean {
 function guardarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
   const personaId = texto(d.personaId);
   const p = exigirLider(ctx, u, personaId, 'armar su plan');
-  if (!verdadero(ctx.config('ronda_abierta', true))) fallar('ronda', 'La ronda está cerrada.');
+  if (!rondaAbiertaPara(ctx, personaId)) fallar('ronda', 'La ronda de esta área está cerrada.');
   if (!estadoEvaluacion(ctx, personaId).completa) fallar('incompleta', 'El plan se arma cuando los tres terminaron de calificar.');
 
   const skillId = texto(d.skillId);

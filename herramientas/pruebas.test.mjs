@@ -392,6 +392,33 @@ test('ronda cerrada: no se aceptan evaluaciones', () => {
   r('admin.actualizar', { entidad: 'config', id: 'ronda_abierta', cambios: { valor: true } }, admin);
 });
 
+test('ronda por área: cerrar un área bloquea solo a sus personas, y «como la ronda» vuelve a lo general', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const d0 = r('inicio', {}, admin);
+  const marcela = d0.personas.find((p) => p.id === 'marcela-duarte');
+  const area = marcela.area;
+  assert.ok(d0.ronda.areas.some((a) => a.area === area && a.abierta && !a.propia));
+
+  const c = r('admin.rondaArea', { area, inicio: '2027-02-01', cierre: '2027-01-01', estado: 'cerrada' }, admin);
+  assert.equal(c.ok, false, 'el cierre antes del inicio no vale');
+  assert.equal(r('admin.rondaArea', { area, inicio: '2027-01-10', cierre: '2027-02-28', estado: 'cerrada', motivo: 'Cierre adelantado' }, admin).ok, true);
+  const a = r('inicio', {}, admin).ronda.areas.find((x) => x.area === area);
+  assert.deepEqual([a.inicio, a.cierre, a.abierta, a.propia, a.estado], ['2027-01-10', '2027-02-28', false, true, 'cerrada']);
+
+  const t = entrarComo('rocio.tamayo@example.com');
+  const [sid] = skillsDe(r('inicio', {}, t), 'marcela-duarte');
+  assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 3 } }, t).error.codigo, 'ronda');
+  // Otra área sigue abierta.
+  const otra = r('inicio', {}, admin).ronda.areas.find((x) => x.area !== area);
+  assert.equal(otra.abierta, true);
+
+  assert.equal(r('admin.rondaArea', { area, inicio: '', cierre: '', estado: '' }, admin).ok, true);
+  const b = r('inicio', {}, admin).ronda.areas.find((x) => x.area === area);
+  assert.deepEqual([b.abierta, b.propia], [true, false]);
+  const aud = r('admin.auditoria', { filtros: { accion: 'ronda-area' } }, admin);
+  assert.ok(aud.filas.some((f) => f.detalle === 'Cierre adelantado'));
+});
+
 test('plan: hasta dos prioridades activas por categoría, propuesta propia y estados', () => {
   const t = entrarComo('rocio.tamayo@example.com');
   const d = r('inicio', {}, t);

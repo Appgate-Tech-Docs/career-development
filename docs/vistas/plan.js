@@ -26,7 +26,7 @@
 import { esc, icon, emptyState, toast, withBusy, confirmar, gapHtml, scoreHtml, setFieldError } from '../lib/ui.js';
 import {
   persona, cargo, perfil, planDe, guardarPrioridad, estadoPrioridad, borrarPrioridad,
-  rolDeEvaluacion, progresoDe, ronda, CATEGORIAS, NIVEL_ES, PLAN_MIN, PLAN_MAX, categoriasSinPrioridad,
+  rolDeEvaluacion, progresoDe, ronda, abiertaPara, CATEGORIAS, NIVEL_ES, PLAN_MIN, PLAN_MAX, categoriasSinPrioridad,
   iaActiva, sugerenciaIA, iaEnCurso, pedirSugerenciaIA, actualizarSugerenciasIA,
 } from '../lib/almacen.js';
 import { NIVEL_ORDEN } from '../lib/modelo.js';
@@ -192,7 +192,7 @@ export function vistaPlan({ sesion, params }) {
   if (!lider && !propio) {
     return { html: emptyState({ title: `No puedes ver el plan de ${p.nombre}`, body: `Solo esa persona y su líder lo ven. Dudas: ${CORREO_AYUDA}.`, glyph: 'lock' }) };
   }
-  const editable = lider && ronda()?.abierta;
+  const editable = lider && abiertaPara(p.id);
   const volver = `<a class="task-link volver" href="${propio && !admin ? '#/mi-desarrollo' : `#/persona/${esc(p.id)}`}">
       ${icon('chevronRight', { className: 'rotate-180' })} ${propio && !admin ? 'Volver a Mi desarrollo' : `Volver a ${esc(p.nombre)}`}</a>`;
   const nombreCargo = cargo(p.cargo_id)?.nombre ?? '';

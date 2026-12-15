@@ -13,7 +13,7 @@ import {
   esc, icon, emptyState, estadoTareaHtml, fmtNum, pasoTareaHtml, pasoPendiente,
 } from '../lib/ui.js';
 import {
-  cargo, pendientes, perfil, reportesDirectos, ronda, personasEvaluadas,
+  cargo, pendientes, perfil, reportesDirectos, ronda, abiertaPara, personasEvaluadas,
   areasConCargos, estadoEvaluacion, personas, administracion,
   evaluacionesDe, persona, pasoDelLider, progresoDe,
 } from '../lib/almacen.js';
@@ -25,7 +25,7 @@ export function vistaInicio({ sesion }) {
   const tareas = pendientes(p.id);
   const esLider = p.roles.includes('lider');
   const esAdmin = p.roles.includes('admin');
-  const abierta = Boolean(ronda()?.abierta);
+  const abierta = abiertaPara(p.id);
   const auto = p.cargo_id && abierta && !progresoDe(p.id)?.aprobada ? estadoEvaluacion(p.id, 'Employee') : null;
   // La acción primaria es una sola: la autoevaluación si falta; si no, la
   // primera persona del equipo sin evaluar. El resto de botones va secundario.

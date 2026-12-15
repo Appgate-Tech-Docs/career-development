@@ -22,7 +22,7 @@ import {
 } from '../lib/ui.js';
 import {
   perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion, describirPesos, evaluadoresIguales,
-  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion, categoriasSinPrioridad, modeloVigente, NIVEL_ES,
+  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, abiertaPara, estadoEvaluacion, categoriasSinPrioridad, modeloVigente, NIVEL_ES,
   reportesDirectos, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
 import { conceptoEs } from '../lib/modelo.js';
@@ -42,7 +42,7 @@ export function vistaMiDesarrollo({ sesion }) {
   if (!pf || !pf.cargo) return { html: sinCargo() };
   const yo = sesion.persona.id;
   const aprobada = Boolean(pf.estado?.aprobada);
-  const abierta = Boolean(ronda()?.abierta);
+  const abierta = abiertaPara(yo);
   const auto = estadoEvaluacion(yo, 'Employee');
   const accionAuto = abierta && !aprobada
     ? `<a class="btn ${auto.estado === 'enviada' ? 'btn--secondary' : 'btn--primary'}" href="#/autoevaluacion">${
@@ -214,7 +214,7 @@ export function vistaPersona({ sesion, params }) {
 
 function bloqueProceso(p, pf) {
   const { paso, pr } = pasoDelLider(p.id);
-  const abierta = Boolean(ronda()?.abierta);
+  const abierta = abiertaPara(p.id);
   const aprobada = Boolean(pr?.aprobada);
   const nombre = p.nombre.split(' ')[0];
   const nPlan = planDe(p.id).length;

@@ -132,6 +132,7 @@ export function fuenteSobre(tablas) {
     },
     agregarFilas(nombre, valores) { tablas[nombre].valores.push(...valores.map((f) => [...f])); },
     actualizarCelda(nombre, fila, columna, valor) { tablas[nombre].valores[fila][columna] = valor; },
+    crearTabla(nombre, columnas) { tablas[nombre] = { columnas: [...columnas], valores: [] }; },
     agregarColumna(nombre, columna) { tablas[nombre].columnas.push(columna); tablas[nombre].valores.forEach((f) => f.push('')); },
   };
 }

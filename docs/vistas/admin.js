@@ -23,7 +23,7 @@ import {
   personas, persona, cargos, cargo, catalogo, skill,
   administracion, ronda, NIVEL_ES, CATEGORIAS,
   actualizar, crear, fijarNivelesEsperados, asignarPar,
-  anularEvaluacion, auditoria, evaluacionesDe, usuarioId, modeloVigente, cambiarFormula,
+  anularEvaluacion, auditoria, evaluacionesDe, usuarioId, modeloVigente, cambiarFormula, rondaAreas, fijarRondaArea,
 } from '../lib/almacen.js';
 import { CONCEPTO_ES } from '../lib/modelo.js';
 import { ir, selectorDe } from '../lib/ruteo.js';
@@ -969,7 +969,12 @@ export function vistaAdminRonda() {
         <div>
           <p>${abierta
             ? '<span class="badge badge--success">Abierta</span> Las personas pueden enviar y cambiar evaluaciones.'
-            : '<span class="badge badge--warning">Cerrada</span> Nadie puede enviar ni cambiar evaluaciones. Los resultados siguen visibles.'}</p>
+            : '<span class="badge badge--warning">Cerrada</span> Nadie puede enviar ni cambiar evaluaciones. Los resultados siguen visibles.'}
+            ${(() => {
+              const propias = rondaAreas().filter((a) => a.estado);
+              return propias.length ? `<span class="linea-aparte text-sm text-muted">Excepto ${propias.length === 1 ? 'el área' : 'las áreas'}
+                ${esc(propias.map((a) => `${a.area} (${a.abierta ? 'abierta' : 'cerrada'})`).join(', '))}, que ${propias.length === 1 ? 'tiene' : 'tienen'} su propio estado.</span>` : '';
+            })()}</p>
           <p class="text-sm">${f.sinAuto.length || f.sinLider.length
             ? `De ${f.personas} personas con cargo, <b>${f.sinAuto.length}</b> no tienen autoevaluación y <b>${f.sinLider.length}</b> no tienen la evaluación de su líder.`
             : `Las ${f.personas} personas con cargo tienen autoevaluación y evaluación de su líder.`}</p>
@@ -979,6 +984,31 @@ export function vistaAdminRonda() {
         </button>
       </div>
       ${deRonda.length ? tablaAjustes(deRonda, 'Datos de la ronda actual') : ''}
+    </section>
+
+    <section class="section" aria-labelledby="t-areas-ronda">
+      <div class="section__head"><h2 class="section__title" id="t-areas-ronda">Calendario por área</h2></div>
+      <p class="section__note">No toda la empresa empieza y termina al mismo tiempo. Cada área puede tener sus fechas y
+        abrir o cerrar por su cuenta; lo que no defina lo toma de la ronda. Cerrar un área impide enviar o cambiar
+        evaluaciones y planes de sus personas.</p>
+      <div class="table-wrap">
+        <table class="table">
+          <caption class="sr-only">Cada área con sus fechas, su estado y cuántas personas tiene.</caption>
+          <thead><tr><th scope="col">Área</th><th scope="col">Inicio</th><th scope="col">Cierre</th>
+            <th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th></tr></thead>
+          <tbody>${rondaAreas().map((a) => {
+            const n = personas().filter((p) => p.activo !== false && !p.oculto && (p.area || cargo(p.cargo_id)?.area) === a.area).length;
+            return `<tr>
+              <th scope="row" class="table__rowhead">${esc(a.area)}<span class="linea-aparte text-xs text-muted">${plural(n, 'persona', 'personas')}</span></th>
+              <td class="text-sm">${esc(fechaLegible(a.inicio) || '—')}</td>
+              <td class="text-sm">${esc(fechaLegible(a.cierre) || '—')}</td>
+              <td><span class="badge ${a.abierta ? 'badge--success' : 'badge--warning'}">${a.abierta ? 'Abierta' : 'Cerrada'}</span>
+                ${a.propia ? '' : '<span class="linea-aparte text-xs text-muted">Como la ronda</span>'}</td>
+              <td class="acciones"><button type="button" class="btn btn--ghost btn--sm" data-area="${esc(a.area)}">Cambiar<span class="sr-only"> el calendario de ${esc(a.area)}</span></button></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+      </div>
     </section>
 
     <section class="section" aria-labelledby="t-nueva">
@@ -1054,6 +1084,31 @@ export function vistaAdminRonda() {
           },
         });
       });
+      raiz.querySelectorAll('[data-area]').forEach((b) => b.addEventListener('click', () => {
+        const a = rondaAreas().find((x) => x.area === b.dataset.area);
+        if (!a) return;
+        const general = ronda();
+        abrirFormulario({
+          titulo: `Calendario de ${a.area}`,
+          lede: `Vacío = lo de la ronda (${fechaLegible(general?.inicio) || 'sin inicio'} a ${fechaLegible(general?.cierre) || 'sin cierre'}, ${general?.abierta ? 'abierta' : 'cerrada'}).`,
+          campos: [
+            { nombre: 'inicio', etiqueta: 'Inicio', tipo: 'fecha' },
+            { nombre: 'cierre', etiqueta: 'Cierre', tipo: 'fecha' },
+            {
+              nombre: 'estado', etiqueta: 'Estado', tipo: 'select',
+              opciones: [{ valor: '', label: 'Como la ronda' }, { valor: 'abierta', label: 'Abierta: pueden evaluar' }, { valor: 'cerrada', label: 'Cerrada: nadie envía ni cambia' }],
+              ayuda: 'Las fechas informan a las personas; lo que abre o cierra es el estado.',
+            },
+          ],
+          valores: a.propia ? { inicio: a.inicio === general?.inicio ? '' : a.inicio, cierre: a.cierre === general?.cierre ? '' : a.cierre, estado: a.estado ?? '' } : { inicio: '', cierre: '', estado: '' },
+          conMotivo: true,
+          validar: (v) => ({ cierre: v.inicio && v.cierre && v.cierre < v.inicio ? 'El cierre no puede ser antes del inicio.' : '' }),
+          async alGuardar(v, motivo) {
+            await fijarRondaArea(a.area, v, motivo);
+            toast(`Calendario de ${a.area} guardado.`, 'success');
+          },
+        });
+      }));
       raiz.querySelectorAll('[data-config]').forEach((b) => b.addEventListener('click', () => {
         const c = config.find((x) => x.clave === b.dataset.config);
         const numerico = typeof c.valor === 'number';
@@ -1411,7 +1466,7 @@ export const ACCIONES = {
   'anular-evaluacion': 'Anuló una evaluación', 'restaurar-evaluacion': 'Restauró una evaluación',
   'evaluacion.enviar': 'Envió una evaluación', 'evaluacion.actualizar': 'Cambió una evaluación',
   'plan.crear': 'Creó un plan', 'plan.editar': 'Editó un plan', 'plan.borrar': 'Eliminó un plan',
-  'editar-formula': 'Cambió una fórmula', 'restablecer-formula': 'Volvió una fórmula al V6',
+  'ronda-area': 'Cambió el calendario de un área', 'editar-formula': 'Cambió una fórmula', 'restablecer-formula': 'Volvió una fórmula al V6',
   'ia.solicitud': 'Pidió una sugerencia a la IA', 'ia.sugerencia': 'Recibió la sugerencia de la IA',
 };
 const CUALQUIER = {
