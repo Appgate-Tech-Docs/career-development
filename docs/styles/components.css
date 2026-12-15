@@ -541,6 +541,80 @@
 
 .score-total__umbral svg { width: 1em; height: 1em; flex-shrink: 0; margin-top: 0.15em; }
 
+/* El resultado que se lee primero es el nivel (o el concepto, en desempeño);
+   el número va chico al lado, como detalle. */
+.score-total__nivel {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--color-text-heading);
+  letter-spacing: -0.01em;
+}
+.score-total__detalle { font-size: var(--text-sm); color: var(--color-text-muted); }
+.score-total__detalle b { color: var(--color-text); font-weight: var(--weight-semibold); }
+
+/* Escala de niveles: barra partida en tramos proporcionales a cada rango,
+   «Hoy» arriba y «Cargo» abajo. */
+.escala-niveles { margin-block: var(--space-xs) var(--space-2xs); }
+.escala-niveles__barra {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 0.75rem;
+}
+.escala-niveles__tramo { min-width: 0; background: var(--color-border); }
+.escala-niveles__tramo:first-child { border-radius: var(--radius-full) 0 0 var(--radius-full); }
+.escala-niveles__tramo:last-child { border-radius: 0 var(--radius-full) var(--radius-full) 0; }
+.escala-niveles__tramo.is-actual { background: var(--color-primary-subtle); }
+.escala-niveles__nombres { display: flex; gap: 2px; margin-top: var(--space-3xs); }
+.escala-niveles__nombre {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.escala-niveles__nombre.is-actual { color: var(--color-text-heading); font-weight: var(--weight-semibold); }
+/* La persona: un punto sobre la barra, con anillo del color de la superficie
+   para que se distinga del borde del tramo. */
+.escala-niveles__punto {
+  position: absolute;
+  top: 50%;
+  width: 1rem;
+  height: 1rem;
+  border-radius: var(--radius-full);
+  background: var(--appgate-navy);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  transform: translate(-50%, -50%);
+}
+/* El cargo: una raya vertical que atraviesa la barra. */
+.escala-niveles__tic {
+  position: absolute;
+  top: -0.375rem;
+  bottom: -0.375rem;
+  width: 3px;
+  border-radius: 1px;
+  background: var(--color-text);
+  transform: translateX(-50%);
+}
+.escala-niveles__marcas { position: relative; height: 1.25rem; }
+.escala-niveles__marca {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+.escala-niveles__marca b { color: var(--color-text); }
+.escala-niveles__marca--hoy { bottom: 0; color: var(--color-text-heading); font-weight: var(--weight-semibold); }
+.escala-niveles__marcas--abajo .escala-niveles__marca { top: 0; }
+/* Rangos de cada nivel, debajo de la escala. */
+.rangos-nivel { margin-top: var(--space-xs); max-width: 28rem; }
+.rangos-nivel tr.is-actual th,
+.rangos-nivel tr.is-actual td { background: var(--color-info-subtle); }
+
 /* ==========================================================================
    AVISOS — lo que el tablero tiene que decirle al líder
    ========================================================================== */

@@ -38,7 +38,7 @@ const RECORRIDOS = {
     { sel: '#t-admin', titulo: 'Administración', texto: 'Lo que falta en la ronda. Cada cifra lleva a donde se corrige.' },
   ],
   'mi-desarrollo': [
-    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Tu puntaje de nivel (de 40 a 100), tu nivel y cuántas habilidades están en el nivel que tu cargo espera. Sale de los niveles que asigna tu líder.' },
+    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Tu nivel y si es el que pide tu cargo. La escala muestra dónde estás entre todos los niveles y la tabla da los rangos. Sale de los niveles que asigna tu líder.' },
     { sel: '#t-prio', titulo: 'Brechas', texto: 'Las habilidades por debajo de lo que tu cargo espera, de la más profunda a la más leve.' },
     { sel: '#t-niveles', titulo: 'Niveles por habilidad', texto: 'El nivel de hoy en cada habilidad y el que pide tu cargo. Tus notas aparecen cuando tu líder apruebe la evaluación.' },
     { sel: '#t-desempeno', titulo: 'Desempeño', texto: 'Tu nota general de 1 a 5: cómo estás aplicando lo que sabes. Es un resultado aparte del nivel.' },
@@ -68,7 +68,7 @@ const RECORRIDOS = {
     { sel: '#t-proceso', titulo: 'Los pasos de la evaluación', texto: 'Niveles, par, notas, aprobar y plan, en ese orden. El botón resaltado es lo que toca ahora.' },
     { sel: '[data-reabrir]', titulo: 'Reabrir evaluación', texto: 'Solo para la administración. La evaluación vuelve a ser ciega y la persona deja de ver sus notas hasta que su líder apruebe otra vez.' },
     { sel: '.pager', titulo: 'Siguiente persona', texto: 'Pasa a la anterior o la siguiente de tu equipo sin volver a la lista.' },
-    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Su puntaje de nivel y cuántas habilidades están en el nivel que su cargo espera. Sale de los niveles que asigna su líder.' },
+    { sel: '#t-estado', titulo: 'Nivel frente al cargo', texto: 'Su nivel y si es el que pide su cargo, con la escala de niveles y cuántas habilidades están en el nivel esperado. Sale de los niveles que asigna su líder.' },
     { sel: '#t-desempeno', titulo: 'Desempeño', texto: 'Su nota general de 1 a 5. Aparece cuando los tres terminaron de calificar.' },
     { sel: '#t-detalle', titulo: 'Habilidad por habilidad', texto: 'Las notas de los tres. «Comentarios» muestra lo que escribió cada uno: la persona no los ve.' },
   ],

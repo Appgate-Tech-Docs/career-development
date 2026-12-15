@@ -7,7 +7,7 @@
  * reinvented per file.
  */
 
-import { conceptoEs, cortesMatriz } from './modelo.js';
+import { conceptoEs, cortesMatriz, NIVEL_ORDEN } from './modelo.js';
 
 /* -------------------------------------------------------------------------
    Escaping
@@ -212,28 +212,37 @@ export function pasoTareaHtml({ paso, id, nombre, abierta = true, primaria = fal
 }
 
 /**
- * Total + cumplimiento, siempre juntos.
+ * Nivel frente al cargo. Lo primero que se lee es el NIVEL y si coincide con
+ * el que pide el cargo; el puntaje va chico al lado. Un 46,5 suelto se leía
+ * como una nota mala, cuando es justo lo esperado para un cargo Básico
+ * (decisión de HR, 15-12-2026). La escala muestra dónde cae la persona entre
+ * todos los niveles y la tabla da los rangos.
  *
- * Verificado con datos reales: alguien en 44.88 puede cumplir 18 de 18 y alguien
- * en 70.00 cumplir 3 de 18. El número solo invita a la conclusión contraria, así
- * que este componente no permite mostrar uno sin el otro.
+ * Sigue sin poder mostrarse sin el cumplimiento: verificado con datos reales,
+ * alguien en 44,88 puede cumplir 18 de 18 y alguien en 70,00 cumplir 3 de 18.
  */
-export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null, vecina = null, evaluadas = null, sinEvaluar = 0, requerido = null, nivelRequerido = null }) {
+export function totalConCumplimiento({ total, nivel, nivelClave = null, cumplimiento, margen = null, vecina = null, evaluadas = null, sinEvaluar = 0, requerido = null, nivelRequerido = null, nivelRequeridoClave = null, bandas = [], nombres = {} }) {
   const num = fmtNum(total);
   const cerca = margen !== null && margen !== undefined && vecina && margen <= 3;
   // «Sin nivel esperado» y «nadie evaluó todavía» se veían igual: al abrir la
   // ronda todo el mundo parecía no tener brechas.
   const sinDatos = evaluadas === 0;
+  const hay = (v) => v !== null && v !== undefined && !Number.isNaN(Number(v));
+  const iHoy = NIVEL_ORDEN.indexOf(nivelClave);
+  const iCargo = NIVEL_ORDEN.indexOf(nivelRequeridoClave);
+  const frente = iHoy < 0 || iCargo < 0 ? null
+    : iHoy === iCargo ? { tono: 'success', texto: 'En el nivel que pide el cargo' }
+      : iHoy > iCargo ? { tono: 'info', texto: 'Por encima de lo que pide el cargo' }
+        : { tono: 'warning', texto: 'Por debajo de lo que pide el cargo' };
 
   return `<div class="score-total">
     <div class="score-total__cifra">
-      <span class="score-total__num numeric">${esc(num)}</span>
-      ${num !== '—' ? '<span class="score-total__escala">de 100</span>' : ''}
-      ${nivel ? `<span class="badge badge--neutral">${esc(nivel)}</span>` : ''}
+      <span class="score-total__nivel">${nivel ? esc(nivel) : 'Sin nivel todavía'}</span>
+      ${frente ? `<span class="badge badge--${frente.tono}">${esc(frente.texto)}</span>` : ''}
     </div>
-    ${requerido !== null && requerido !== undefined
-      ? `<p class="score-total__requerido text-sm">El cargo pide <b class="numeric">${fmtNum(requerido)}</b>${
-          nivelRequerido ? ` (${esc(nivelRequerido)})` : ''}</p>` : ''}
+    ${hay(total) ? `<p class="score-total__detalle">Puntaje <b class="numeric">${esc(num)}</b> de 100${
+      hay(requerido) ? ` · el cargo pide ${nivelRequerido ? `<b>${esc(nivelRequerido)}</b> ` : ''}(<span class="numeric">${fmtNum(requerido)}</span>)` : ''}</p>` : ''}
+    ${hay(total) && bandas.length ? escalaNiveles({ total, requerido: hay(requerido) ? requerido : null, bandas, nombres, nivelClave, nivelRequeridoClave }) : ''}
     ${sinDatos
       ? '<p class="score-total__cumple">Todavía no hay evaluaciones en esta ronda: el resultado aparece cuando llegue la primera.</p>'
       : cumplimiento
@@ -249,10 +258,65 @@ export function totalConCumplimiento({ total, nivel, cumplimiento, margen = null
            <span>${Number(margen) < 0.05
              ? `Justo en el borde con ${esc(vecina)}`
              : `A ${fmtNum(margen)} ${fmtNum(margen) === '1,0' ? 'punto' : 'puntos'} de ${esc(vecina)}`}.
-           Un solo cambio de criterio puede moverlo, así que mira el número y no solo el nivel.</span>
+           Un solo cambio en un nivel asignado puede moverlo de nivel.</span>
          </p>`
       : ''}
+    ${bandas.length ? tablaRangos({ bandas, nombres, nivelClave, nivelRequeridoClave }) : ''}
   </div>`;
+}
+
+/**
+ * La escala de 40 a 100 partida en los niveles, con dos marcas: «Hoy» arriba
+ * y «Cargo» abajo, para que no choquen cuando están cerca (lo normal).
+ * El tramo del nivel de hoy va resaltado. Para lectores de pantalla es una
+ * imagen con su descripción; los mismos datos están en la tabla de rangos.
+ */
+function escalaNiveles({ total, requerido, bandas, nombres, nivelClave, nivelRequeridoClave }) {
+  const min = Number(bandas[0].min ?? 40);
+  const max = Number(bandas[bandas.length - 1].max ?? 100);
+  const pos = (v) => `${Math.max(0, Math.min(100, ((Number(v) - min) / (max - min)) * 100)).toFixed(2)}%`;
+  const nombre = (k) => nombres[k] ?? k;
+  const desc = `Escala de niveles de ${min} a ${max}: ${bandas.map((b) => `${nombre(b.nivel)} de ${b.min} a ${b.max}`).join(', ')}.`
+    + ` Hoy: ${fmtNum(total)}, ${nombre(nivelClave)}.${requerido !== null ? ` El cargo pide ${fmtNum(requerido)}, ${nombre(nivelRequeridoClave)}.` : ''}`;
+  let desde = min;
+  const anchos = bandas.map((b) => { const a = Number(b.max) - desde; desde = Number(b.max); return a; });
+  const clase = (b) => (b.nivel === nivelClave ? ' is-actual' : '');
+  const tramos = bandas.map((b, i) => `<span class="escala-niveles__tramo${clase(b)}" style="flex-grow:${anchos[i]}"></span>`).join('');
+  const nombresFila = bandas.map((b, i) => `<span class="escala-niveles__nombre${clase(b)}" style="flex-grow:${anchos[i]}">${esc(nombre(b.nivel))}</span>`).join('');
+  return `
+    <div class="escala-niveles" role="img" aria-label="${esc(desc)}">
+      <div class="escala-niveles__marcas escala-niveles__marcas--arriba" aria-hidden="true">
+        <span class="escala-niveles__marca escala-niveles__marca--hoy" style="left:${pos(total)}">Hoy <b class="numeric">${esc(fmtNum(total))}</b></span>
+      </div>
+      <div class="escala-niveles__barra" aria-hidden="true">
+        ${tramos}
+        <span class="escala-niveles__punto" style="left:${pos(total)}"></span>
+        ${requerido !== null ? `<span class="escala-niveles__tic" style="left:${pos(requerido)}"></span>` : ''}
+      </div>
+      <div class="escala-niveles__nombres" aria-hidden="true">${nombresFila}</div>
+      ${requerido !== null ? `
+      <div class="escala-niveles__marcas escala-niveles__marcas--abajo" aria-hidden="true">
+        <span class="escala-niveles__marca escala-niveles__marca--cargo" style="left:${pos(requerido)}">Cargo <b class="numeric">${esc(fmtNum(requerido))}</b></span>
+      </div>` : ''}
+    </div>`;
+}
+
+/** Los rangos de cada nivel, con dónde está la persona y qué pide el cargo. */
+function tablaRangos({ bandas, nombres, nivelClave, nivelRequeridoClave }) {
+  const nombre = (k) => nombres[k] ?? k;
+  return `
+    <table class="table rangos-nivel">
+      <caption class="sr-only">Rango de puntaje de cada nivel.</caption>
+      <thead><tr><th scope="col">Nivel</th><th scope="col">Rango</th><th scope="col"><span class="sr-only">Ubicación</span></th></tr></thead>
+      <tbody>${bandas.map((b) => {
+        const marcas = [b.nivel === nivelClave ? 'Hoy' : '', b.nivel === nivelRequeridoClave ? 'Pide el cargo' : ''].filter(Boolean);
+        return `<tr${b.nivel === nivelClave ? ' class="is-actual"' : ''}>
+          <th scope="row" class="table__rowhead">${esc(nombre(b.nivel))}</th>
+          <td class="numeric">${esc(b.min)} a ${esc(b.max)}</td>
+          <td>${marcas.map((m) => `<span class="badge ${m === 'Hoy' ? 'badge--info' : 'badge--neutral'}">${m}</span>`).join(' ')}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>`;
 }
 
 function resaltarNombre(mensaje, persona) {

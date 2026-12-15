@@ -22,7 +22,7 @@ import {
 } from '../lib/ui.js';
 import {
   perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion, describirPesos, evaluadoresIguales,
-  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion, categoriasSinPrioridad,
+  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion, categoriasSinPrioridad, modeloVigente, NIVEL_ES,
   reportesDirectos, esInterino, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
 import { conceptoEs } from '../lib/modelo.js';
@@ -501,7 +501,8 @@ function conectarProceso(raiz, p) {
 
 /* Nivel y desempeño, lado a lado y con la misma tipografía. Son dos
    resultados que no se mezclan: uno dice dónde está la persona frente al cargo
-   (de 0 a 100) y el otro cómo está aplicando lo que sabe (de 1 a 5). */
+   (de 40 a 100) y el otro cómo está aplicando lo que sabe (de 1 a 5). En los
+   dos se lee primero el nivel o el concepto, y el número va chico. */
 function bloqueResultado(pf, { conDesempeno }) {
   const desempeno = conDesempeno && pf.desempeno !== null && pf.desempeno !== undefined;
   return `
@@ -515,8 +516,12 @@ function bloqueResultado(pf, { conDesempeno }) {
           ${totalConCumplimiento({
             total: pf.perfil_total,
             nivel: pf.nivel_es,
+            nivelClave: pf.nivel,
             requerido: pf.requerido_total,
             nivelRequerido: pf.nivel_requerido_es,
+            nivelRequeridoClave: pf.nivel_requerido,
+            bandas: modeloVigente().bandas_total ?? [],
+            nombres: NIVEL_ES,
             cumplimiento: pf.cumplimiento,
             margen: pf.margen_banda,
             vecina: pf.banda_vecina,
@@ -529,10 +534,9 @@ function bloqueResultado(pf, { conDesempeno }) {
           <h3 class="card__title">Desempeño</h3>
           <div class="score-total">
             <div class="score-total__cifra">
-              <span class="score-total__num numeric">${esc(fmtNum(pf.desempeno))}</span>
-              <span class="score-total__escala">de 5</span>
-              ${conceptoEs(pf.desempeno) ? `<span class="badge badge--neutral">${esc(conceptoEs(pf.desempeno))}</span>` : ''}
+              <span class="score-total__nivel">${esc(conceptoEs(pf.desempeno) ?? fmtNum(pf.desempeno))}</span>
             </div>
+            <p class="score-total__detalle">Nota <b class="numeric">${esc(fmtNum(pf.desempeno))}</b> de 5</p>
             <p class="score-total__cumple">Promedio de las notas de los tres evaluadores${evaluadoresIguales() ? '' : ', cada uno con su peso'}, con
               ${esc(describirPesos())}.</p>
           </div>

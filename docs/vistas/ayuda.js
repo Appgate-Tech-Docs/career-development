@@ -89,7 +89,7 @@ const TAREAS = [
     titulo: 'Ver tu resultado', para: 'Saber en qué nivel estás frente a tu cargo y cómo se ve tu desempeño.',
     pasos: [
       'Abre <b>Mi desarrollo</b> en el menú.',
-      'Desde que tu líder asigna tus niveles ves <b>Nivel frente al cargo</b>: tu puntaje de nivel (de 40 a 100), tu nivel y cuántas habilidades están en el nivel que tu cargo espera.',
+      'Desde que tu líder asigna tus niveles ves <b>Nivel frente al cargo</b>: tu nivel, si es el que pide tu cargo, una escala que muestra dónde estás entre todos los niveles, la tabla de rangos y cuántas habilidades están en el nivel esperado. El puntaje (de 40 a 100) va al lado, como detalle.',
       'En <b>Brechas</b> están las habilidades por debajo de lo que tu cargo espera.',
       'Cuando tu líder aprueba la evaluación aparecen tu <b>Desempeño</b> (de 1 a 5) y las notas que te pusieron tú, tu líder y tu par.',
     ],
@@ -470,7 +470,7 @@ export function vistaAyuda({ sesion, params }) {
 // [antes, ahora, captura o null, migrado]. Sin captura y migrado: la parte
 // existe pero todavía no tiene imagen en el manual.
 const REPORTS = [
-  ['PROFILE (cargo, nombre, nivel, puntaje)', '«Nivel frente al cargo»: puntaje de nivel de 40 a 100, el nivel y cuántas habilidades están en el nivel esperado.', 'mi-desarrollo', true],
+  ['PROFILE (cargo, nombre, nivel, puntaje)', '«Nivel frente al cargo»: el nivel primero, comparado con el que pide el cargo; la escala de niveles, la tabla de rangos y cuántas habilidades están en el nivel esperado. El puntaje de 40 a 100 va como detalle.', 'mi-desarrollo', true],
   ['Gráfica de barras del resultado por evaluador', '«Desempeño»: la nota general de 1 a 5 y la de cada categoría, con los tres evaluadores al mismo peso. La persona la ve cuando su líder aprueba.', 'adm-desempeno', true],
   ['Gráfica de radar (Employee, Leader, Peer por categoría)', '«Cómo te ve cada evaluador» (en el detalle: «Cómo ven a… sus evaluadores»): las notas de los tres por categoría, con el valor escrito.', 'adm-miradas', true],
   ['Gráfica de barras del resultado por categoría', '«Cada categoría contra lo que el cargo espera»: el nivel de hoy y la marca de lo esperado, con los rangos.', 'adm-categorias', true],
