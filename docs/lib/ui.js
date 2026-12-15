@@ -528,6 +528,9 @@ export function toast(message, variant = 'info', { timeout = null, accion = null
   }, 0);
 
   if (ms > 0) setTimeout(() => el.remove(), ms);
+  // Pero sí se va al cambiar de pantalla: en otra, «Deshacer» ya no dice sobre
+  // qué actúa, y pulsarlo cambiaría algo que la persona no tiene a la vista.
+  if (accion) window.addEventListener('hashchange', () => el.remove(), { once: true });
   return el;
 }
 
