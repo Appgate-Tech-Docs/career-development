@@ -663,7 +663,10 @@
    Not applied below 40rem, where `th` is deliberately static. */
 @media (min-width: 40.0625rem) {
   .table-wrap--sticky { max-height: 70vh; overflow-y: auto; }
-  .table-wrap--sticky .table th { position: sticky; top: 0; z-index: 1; }
+  /* Se fija el thead entero: con `.table th` también quedaban fijos los
+     encabezados de fila (el nombre de cada persona) y se apilaban arriba, y
+     en los títulos de dos filas la segunda tapaba a la primera. */
+  .table-wrap--sticky .table thead { position: sticky; top: 0; z-index: 1; }
 }
 
 .table {

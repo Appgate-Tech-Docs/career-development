@@ -22,7 +22,7 @@ import {
 } from '../lib/ui.js';
 import {
   perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion, describirPesos, evaluadoresIguales,
-  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion,
+  matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion, categoriasSinPrioridad,
   reportesDirectos, esInterino, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
 import { conceptoEs } from '../lib/modelo.js';
@@ -226,8 +226,11 @@ function bloqueProceso(p, pf) {
     </div>`;
 
   if (aprobada) {
+    const faltan = abierta ? categoriasSinPrioridad(p.id) : [];
+    const completar = nPlan > 0 && faltan.length > 0;
     const accionPlan = nPlan || abierta
-      ? `<a class="btn ${nPlan ? 'btn--secondary btn--sm' : 'btn--primary'}" href="#/plan/${esc(p.id)}">${nPlan ? 'Ver el plan' : 'Armar el plan'}</a>`
+      ? `<a class="btn ${nPlan && !completar ? 'btn--secondary btn--sm' : 'btn--primary'}" href="#/plan/${esc(p.id)}">${
+        completar ? 'Completar el plan' : nPlan ? 'Ver el plan' : 'Armar el plan'}</a>`
       : '';
     return `
       <section class="section" aria-labelledby="t-proceso">
@@ -236,7 +239,8 @@ function bloqueProceso(p, pf) {
           <p class="paso-resumen__texto">
             <b>Evaluación aprobada.</b> ${esc(nombre)} ya ve sus notas (sin los comentarios).
             ${nPlan
-              ? `Su plan 70/20/10 tiene ${nPlan === 1 ? 'una prioridad' : `${nPlan} prioridades`}.`
+              ? `Su plan 70/20/10 tiene ${nPlan === 1 ? 'una prioridad' : `${nPlan} prioridades`}.${completar
+                ? ` Falta${faltan.length > 1 ? 'n' : ''} ${esc(faltan.map((c) => c.label).join(', '))}: cada categoría necesita al menos una.` : ''}`
               : abierta ? 'Falta armar su plan 70/20/10.' : 'No tiene plan y la ronda ya está cerrada.'}
           </p>
           ${accionPlan}
@@ -261,6 +265,7 @@ function listaPasos(p, pf, { paso, pr, abierta, aprobada }) {
   const nombre = p.nombre.split(' ')[0];
   const par = pr?.par_id ? candidatosPar().find((c) => c.id === pr.par_id) ?? persona(pr.par_id) : null;
   const nPlan = planDe(p.id).length;
+  const faltanPlan = categoriasSinPrioridad(p.id);
   const editable = abierta && !aprobada;
 
   // Cada paso: texto, estado y acción en columnas alineadas entre filas. El
@@ -320,10 +325,10 @@ function listaPasos(p, pf, { paso, pr, abierta, aprobada }) {
         accion: enAprobar ? '<button type="button" class="btn btn--primary" data-aprobar>Aprobar evaluación</button>' : '',
       })}
       ${item({
-        n: 5, titulo: 'Plan 70/20/10', actual: false, listo: nPlan > 0,
+        n: 5, titulo: 'Plan 70/20/10', actual: false, listo: nPlan > 0 && !faltanPlan.length,
         texto: `<span class="text-sm text-muted">${nPlan
-          ? `${nPlan} ${nPlan === 1 ? 'prioridad' : 'prioridades'} en el plan.`
-          : 'Hasta dos prioridades por categoría, con acciones de experiencia, mentoría y formación.'}</span>`,
+          ? `${nPlan} ${nPlan === 1 ? 'prioridad' : 'prioridades'} en el plan.${faltanPlan.length ? ` Falta${faltanPlan.length > 1 ? 'n' : ''}: ${esc(faltanPlan.map((c) => c.label).join(', '))}.` : ''}`
+          : 'Entre una y dos prioridades por categoría, con acciones de experiencia, mentoría y formación.'}</span>`,
         accion: pr?.completa ? btn(false, `#/plan/${esc(p.id)}`, nPlan ? 'Ver el plan' : 'Armar el plan') : '',
       })}
     </ol>`;

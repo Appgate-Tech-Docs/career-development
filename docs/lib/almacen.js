@@ -886,6 +886,24 @@ async function recargarSinAviso() {
 
 export const planDe = (personaId) => (datos?.prioridades ?? []).filter((x) => x.persona_id === personaId);
 
+/** Mínimo y máximo de prioridades activas por categoría (decisión de HR, 15-12-2026). */
+export const PLAN_MIN = 1;
+export const PLAN_MAX = 2;
+
+const prioridadActiva = (x) => ['70', '20', '10'].some((m) => x[`estado${m}`] !== 'Cancelado');
+
+/**
+ * Las categorías que todavía no llegan al mínimo de prioridades guardadas.
+ * Solo cuentan las que el cargo tiene: sin habilidades de un tipo, no se pide.
+ */
+export function categoriasSinPrioridad(personaId) {
+  const pf = perfil(personaId);
+  if (!pf) return [];
+  const activas = planDe(personaId).filter(prioridadActiva);
+  return CATEGORIAS.filter((c) => pf.habilidades.some((h) => h.tipo === c.key)
+    && activas.filter((x) => x.categoria === c.key).length < PLAN_MIN);
+}
+
 function ponerPrioridad(x) {
   const i = datos.prioridades.findIndex((y) => y.id === x.id);
   if (i >= 0) datos.prioridades[i] = x; else datos.prioridades.push(x);

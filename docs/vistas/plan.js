@@ -3,8 +3,9 @@
    =========================================================================
    Reglas (guia/MODELO-V6.md):
    - Lo arma el líder cuando los tres terminaron de calificar.
-   - Hasta dos prioridades ACTIVAS por categoría (funciones, blandas, técnicas).
-     Una prioridad con sus tres acciones canceladas libera el cupo.
+   - De una a dos prioridades ACTIVAS por categoría (funciones, blandas,
+     técnicas). Una prioridad con sus tres acciones canceladas libera el cupo.
+     Con una categoría vacía o algo sin guardar, salir del plan pide confirmar.
    - Cada prioridad: 70 % experiencia y 20 % mentoría, con una sugerencia de
      solo lectura y la propuesta propia (obligatoria, distinta de la
      sugerencia); 10 % formación con cursos de LinkedIn Learning.
@@ -25,7 +26,7 @@
 import { esc, icon, emptyState, toast, withBusy, confirmar, gapHtml, scoreHtml, setFieldError } from '../lib/ui.js';
 import {
   persona, cargo, perfil, planDe, guardarPrioridad, estadoPrioridad, borrarPrioridad,
-  rolDeEvaluacion, progresoDe, ronda, CATEGORIAS, NIVEL_ES,
+  rolDeEvaluacion, progresoDe, ronda, CATEGORIAS, NIVEL_ES, PLAN_MIN, PLAN_MAX, categoriasSinPrioridad,
   iaActiva, sugerenciaIA, iaEnCurso, pedirSugerenciaIA, actualizarSugerenciasIA,
 } from '../lib/almacen.js';
 import { NIVEL_ORDEN } from '../lib/modelo.js';
@@ -41,7 +42,7 @@ const PROPUESTA = {
   70: { label: 'Propuesta de experiencia', hint: 'Qué va a hacer, en qué proyecto y para cuándo.', falta: 'Escribe la propuesta de experiencia.' },
   20: { label: 'Propuesta de mentoría', hint: 'Con quién, cada cuánto y sobre qué.', falta: 'Escribe la propuesta de mentoría.' },
 };
-const MAX_POR_CATEGORIA = 2;
+const MAX_POR_CATEGORIA = PLAN_MAX;
 const MAX_CURSOS = 15;
 const SUGERENCIA_LARGA = 200;   // caracteres: por encima se recorta a 4 líneas
 const RE_LINKEDIN = /^https:\/\/(www\.)?linkedin\.com\/learning\//;
@@ -92,7 +93,7 @@ function sucia(est, x) {
 function planSucio(personaId) {
   const est = memoria.get(personaId);
   if (!est) return false;
-  return [...planDe(personaId), ...est.borradores].some((x) => sucia(est, x));
+  return est.borradores.length > 0 || planDe(personaId).some((x) => sucia(est, x));
 }
 
 /* --------------------------------------------- aviso al salir con cambios */
@@ -110,18 +111,10 @@ function instalarGuardia() {
     const a = e.target.closest?.('a[href^="#"]');
     if (!a || a.target === '_blank') return;
     const destino = a.getAttribute('href');
-    if (destino === vigente.hash || !planSucio(vigente.personaId)) return;
+    if (destino === vigente.hash) return;
     e.preventDefault();
     e.stopPropagation();
-    const { personaId } = vigente;
-    const salir = await confirmar({
-      titulo: 'Hay cambios sin guardar en el plan',
-      cuerpo: 'Si sales ahora, se pierde lo que escribiste y no guardaste.',
-      aceptar: 'Salir sin guardar', cancelar: 'Seguir editando', peligro: true,
-    });
-    if (!salir) return;
-    memoria.delete(personaId);
-    vigente = null;
+    if (!(await puedeSalirDelPlan())) return;
     location.hash = destino;
   }, true);
   // Atrás/adelante del navegador no se pueden frenar: lo escrito se queda en
@@ -132,8 +125,57 @@ function instalarGuardia() {
     vigente = null;
   });
   window.addEventListener('beforeunload', (e) => {
-    if (vigente?.zona.isConnected && planSucio(vigente.personaId)) { e.preventDefault(); e.returnValue = ''; }
+    if (pendientesDelPlan()) { e.preventDefault(); e.returnValue = ''; }
   });
+}
+
+/**
+ * Lo que falta antes de dejar el plan: cambios sin guardar y categorías sin
+ * el mínimo de prioridades. Sin nada pendiente, `null`.
+ */
+function pendientesDelPlan() {
+  if (!vigente?.zona.isConnected || !vigente.editable) return null;
+  const sucio = planSucio(vigente.personaId);
+  const faltan = categoriasSinPrioridad(vigente.personaId);
+  return sucio || faltan.length ? { sucio, faltan } : null;
+}
+
+const listaY = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs[0] ?? '');
+
+/**
+ * Pregunta antes de dejar el plan si queda algo pendiente. Devuelve si se
+ * puede salir. La exporta también para el botón «Salir» del encabezado.
+ */
+export async function puedeSalirDelPlan() {
+  const pend = pendientesDelPlan();
+  if (!pend) return true;
+  const { sucio, faltan } = pend;
+  const nombres = listaY(faltan.map((c) => c.label));
+  const titulo = sucio && faltan.length ? 'El plan tiene cambios sin guardar y está incompleto'
+    : sucio ? 'Hay cambios sin guardar en el plan'
+      : 'El plan está incompleto';
+  const cuerpo = [
+    sucio ? 'Si sales ahora, se pierde lo que agregaste o escribiste y no guardaste.' : '',
+    faltan.length ? `Cada categoría necesita entre ${PLAN_MIN} y ${PLAN_MAX} prioridades guardadas. Falta${faltan.length > 1 ? 'n' : ''}: ${nombres}.` : '',
+  ].filter(Boolean).join(' ');
+  const { personaId } = vigente;
+  const salir = await confirmar({
+    titulo, cuerpo,
+    aceptar: sucio ? 'Salir sin guardar' : 'Salir con el plan incompleto',
+    cancelar: faltan.length ? 'Completar el plan' : 'Seguir editando',
+    peligro: true,
+  });
+  if (!salir) {
+    // De vuelta a lo primero pendiente: la categoría vacía o la tarjeta sin guardar.
+    const zona = vigente?.zona;
+    const sec = faltan.length ? zona?.querySelector(`[data-cat="${CSS.escape(faltan[0].key)}"] h2`) : null;
+    const tarjeta = sucio ? zona?.querySelector('.prioridad__sucio:not([hidden]), [data-descartar]')?.closest('[data-prioridad]')?.querySelector('h3') : null;
+    (tarjeta ?? sec)?.focus();
+    return false;
+  }
+  memoria.delete(personaId);
+  vigente = null;
+  return true;
 }
 
 /* ------------------------------------------------------------------- vista */
@@ -177,8 +219,8 @@ export function vistaPlan({ sesion, params }) {
   const pf = perfil(p.id);
   const est = estadoDe(p.id);
   const lede = editable
-    ? `Hasta dos prioridades por categoría. La sugerencia es un punto de partida: la propuesta dice qué va a hacer ${esc(p.nombre.split(' ')[0])} de verdad.`
-    : 'Hasta dos prioridades por categoría.';
+    ? `Entre una y dos prioridades por categoría. La sugerencia es un punto de partida: la propuesta dice qué va a hacer ${esc(p.nombre.split(' ')[0])} de verdad.`
+    : 'Entre una y dos prioridades por categoría.';
 
   const render = () => {
     const plan = planDe(p.id);
@@ -194,7 +236,7 @@ export function vistaPlan({ sesion, params }) {
     html: `${cabecera(lede)}<div id="plan-zona">${render()}</div>`,
     montado(raiz) {
       const zona = raiz.querySelector('#plan-zona');
-      vigente = { personaId: p.id, hash: location.hash, zona };
+      vigente = { personaId: p.id, hash: location.hash, zona, editable };
       instalarGuardia();
 
       const buscar = (id) => est.borradores.find((x) => x.id === id) ?? planDe(p.id).find((x) => x.id === id) ?? null;
@@ -556,7 +598,9 @@ function seccionCategoria(c, pf, plan, { editable, lider, est, abrir, personaId 
     <section class="section" aria-labelledby="${idT}" data-cat="${esc(c.key)}">
       <div class="section__head">
         <h2 class="section__title" id="${idT}" tabindex="-1">${esc(c.label)}</h2>
-        <span class="badge ${guardadas >= MAX_POR_CATEGORIA ? 'badge--info' : 'badge--neutral'}">${guardadas} de ${MAX_POR_CATEGORIA} prioridades</span>
+        ${guardadas < PLAN_MIN && editable
+          ? `<span class="badge badge--warning">Falta al menos ${PLAN_MIN}</span>`
+          : `<span class="badge ${guardadas >= MAX_POR_CATEGORIA ? 'badge--info' : 'badge--neutral'}">${guardadas} de ${MAX_POR_CATEGORIA} prioridades</span>`}
       </div>
       ${[...delPlan, ...nuevos].map((x) => tarjeta(x, pf, { editable, lider, est, personaId })).join('')
         || `<p class="section__note">${lider ? 'Sin prioridades en esta categoría.' : 'Tu plan no tiene prioridades en esta categoría.'}</p>`}

@@ -71,7 +71,7 @@ import { vistaMiDesarrollo, vistaPersona } from './vistas/perfil.js';
 import { vistaEvaluar, vistaNivelar } from './vistas/evaluar.js';
 import { vistaImportar } from './vistas/importar.js';
 import { vistaEquipo } from './vistas/equipo.js';
-import { vistaPlan } from './vistas/plan.js';
+import { vistaPlan, puedeSalirDelPlan } from './vistas/plan.js';
 import { vistaCatalogo } from './vistas/catalogo.js';
 import { vistaOrganizacion } from './vistas/organizacion.js';
 import {
@@ -233,6 +233,7 @@ function pintarCarcasa() {
 
   el('btn-salir').addEventListener('click', async (ev) => {
     const boton = ev.currentTarget;
+    if (!(await puedeSalirDelPlan())) return;
     const n = borradoresSinEnviar();
     if (n && !(await confirmar({
       titulo: n === 1 ? 'Tienes una evaluación sin enviar' : `Tienes ${n} evaluaciones sin enviar`,
