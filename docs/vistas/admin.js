@@ -918,7 +918,6 @@ export function vistaAdminPares() {
             textoBoton: 'Anular',
             peligro: true,
             motivoObligatorio: true,
-          motivoPorQue: 'este cambio afecta a mucha gente y la auditoría debe explicarlo.',
             async alGuardar(_v, motivo) {
               await anularEvaluacion(id, evaluador, rol, motivo);
               toast(`Evaluación de ${nombreDe(evaluador)} anulada.`, 'success', {
