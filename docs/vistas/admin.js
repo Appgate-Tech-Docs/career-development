@@ -1,5 +1,5 @@
 /* =========================================================================
-   ADMINISTRACIÓN — personas, equipos, cargos, pares, ronda y auditoría
+   ADMINISTRACIÓN — personas, cargos, pares, ronda y auditoría
    =========================================================================
    Solo llega acá quien está en la hoja Administradores, y aun así el menú no
    es la protección: cada acción la valida el servidor (admin.* en
@@ -10,8 +10,7 @@
    de todas las vistas pero lo conserva, y se deshace con el mismo interruptor.
    Desactivar a una persona además le impide entrar y corta su sesión abierta.
 
-   Cada guardado recarga el dato completo, porque un cambio de equipo o de
-   líder mueve lo que otras personas pueden ver. La carcasa repinta sin perder
+   Cada guardado recarga el dato completo, porque un cambio de líder mueve lo que otras personas pueden ver. La carcasa repinta sin perder
    el lugar (resolver({conservar})), y los filtros y lo abierto de cada
    pantalla viven fuera de la vista para sobrevivir a ese repintado.
    ========================================================================= */
@@ -21,7 +20,7 @@ import {
   setFieldError, clearFieldErrors, withBusy, sincronizarScrollables,
 } from '../lib/ui.js';
 import {
-  personas, persona, equipos, equipo, cargos, cargo, catalogo, skill,
+  personas, persona, cargos, cargo, catalogo, skill,
   administracion, ronda, NIVEL_ES, CATEGORIAS,
   actualizar, crear, fijarNivelesEsperados, asignarPar,
   anularEvaluacion, auditoria, evaluacionesDe, usuarioId, modeloVigente, cambiarFormula,
@@ -37,7 +36,6 @@ const NIVELES = ['Basic', 'Intermediate', 'Advanced', 'Expert'];
 
 const SECCIONES = [
   { href: '#/admin/personas', label: 'Personas' },
-  { href: '#/admin/equipos', label: 'Equipos' },
   { href: '#/admin/cargos', label: 'Cargos' },
   { href: '#/admin/catalogo', label: 'Catálogo' },
   { href: '#/admin/pares', label: 'Pares y evaluaciones' },
@@ -287,11 +285,11 @@ function anunciarDespues(el, texto) {
    PERSONAS
    ========================================================================= */
 
-const filtroPersonas = { texto: '', equipo: '', estado: 'visibles' };
+const filtroPersonas = { texto: '', lider: '', estado: 'visibles' };
 
 export function vistaAdminPersonas({ sesion }) {
   const html = `
-    ${cabecera('#/admin/personas', 'Personas', 'Quién entra, en qué equipo está y con qué cargo se evalúa.')}
+    ${cabecera('#/admin/personas', 'Personas', 'Quién entra, con qué cargo se evalúa, en qué área está y quién es su líder.')}
     <section class="section" aria-labelledby="t-personas">
       <div class="section__head">
         <h2 class="section__title" id="t-personas">Todas las personas</h2>
@@ -303,11 +301,11 @@ export function vistaAdminPersonas({ sesion }) {
           <input class="input" id="fp-texto" type="search" placeholder="Nombre o correo" value="${esc(filtroPersonas.texto)}">
         </div>
         <div class="field field--sin-margen">
-          <label class="field__label" for="fp-equipo">Equipo</label>
-          <select class="select" id="fp-equipo">
+          <label class="field__label" for="fp-lider">Líder</label>
+          <select class="select" id="fp-lider">
             <option value="">Todos</option>
-            <option value="__sin" ${filtroPersonas.equipo === '__sin' ? 'selected' : ''}>Sin equipo</option>
-            ${equipos().slice().sort(ordenNombre).map((e) => `<option value="${esc(e.id)}" ${filtroPersonas.equipo === e.id ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('')}
+            <option value="__sin" ${filtroPersonas.lider === '__sin' ? 'selected' : ''}>Sin líder</option>
+            ${lideres().map((l) => `<option value="${esc(l.id)}" ${filtroPersonas.lider === l.id ? 'selected' : ''}>${esc(l.nombre)}</option>`).join('')}
           </select>
         </div>
         <div class="field field--sin-margen">
@@ -321,9 +319,9 @@ export function vistaAdminPersonas({ sesion }) {
       <p class="section__note" id="fp-conteo" role="status"></p>
       <div class="table-wrap table-wrap--sticky">
         <table class="table">
-          <caption class="sr-only">Personas con su cargo, equipo, líder y estado.</caption>
+          <caption class="sr-only">Personas con su cargo, área, líder y estado.</caption>
           <thead><tr>
-            <th scope="col">Persona</th><th scope="col">Equipo y líder</th><th scope="col">Estado</th>
+            <th scope="col">Persona</th><th scope="col">Área y líder</th><th scope="col">Estado</th>
             <th scope="col"><span class="sr-only">Acciones</span></th>
           </tr></thead>
           <tbody id="fp-cuerpo"></tbody>
@@ -340,8 +338,8 @@ export function vistaAdminPersonas({ sesion }) {
         const t = filtroPersonas.texto.toLowerCase();
         const lista = personas().filter((p) => {
           if (t && !`${p.nombre} ${p.correo ?? ''}`.toLowerCase().includes(t)) return false;
-          if (filtroPersonas.equipo === '__sin' && p.equipo_id) return false;
-          if (filtroPersonas.equipo && filtroPersonas.equipo !== '__sin' && p.equipo_id !== filtroPersonas.equipo) return false;
+          if (filtroPersonas.lider === '__sin' && p.lider_id) return false;
+          if (filtroPersonas.lider && filtroPersonas.lider !== '__sin' && p.lider_id !== filtroPersonas.lider) return false;
           if (filtroPersonas.estado === 'visibles' && (p.oculto || p.activo === false)) return false;
           if (filtroPersonas.estado === 'ocultas' && !p.oculto) return false;
           if (filtroPersonas.estado === 'inactivas' && p.activo !== false) return false;
@@ -350,7 +348,6 @@ export function vistaAdminPersonas({ sesion }) {
         const texto = `${lista.length} de ${plural(personas().length, 'persona', 'personas')}.`;
         if (anunciar) anunciarDespues(conteo, texto); else conteo.textContent = texto;
         cuerpo.innerHTML = lista.length ? lista.map((p) => {
-          const e = equipo(p.equipo_id);
           const c = cargo(p.cargo_id);
           return `
             <tr class="table__row">
@@ -359,8 +356,8 @@ export function vistaAdminPersonas({ sesion }) {
                 <span class="linea-aparte text-xs text-muted">${esc(p.correo ?? '')}</span>
                 <span class="linea-aparte text-xs text-muted">${esc(c?.nombre ?? 'Sin cargo')}</span>
               </th>
-              <td class="text-sm">${e ? esc(e.nombre) : '<span class="text-muted">Sin equipo</span>'}
-                ${p.lider_id ? `<span class="linea-aparte text-xs text-muted">Líder: ${esc(nombreDe(p.lider_id))}${e?.lider_interino_id ? ' (interino)' : ''}</span>` : ''}</td>
+              <td class="text-sm">${p.area ? esc(p.area) : '<span class="text-muted">Sin área</span>'}
+                <span class="linea-aparte text-xs text-muted">${p.lider_id ? `Líder: ${esc(nombreDe(p.lider_id))}` : 'Sin líder'}</span></td>
               <td>${estadoHtml(p, { femenino: true })}</td>
               <td class="acciones">
                 <button type="button" class="btn btn--secondary btn--sm" data-editar="${esc(p.id)}">Editar<span class="sr-only"> a ${esc(p.nombre)}</span></button>
@@ -375,7 +372,7 @@ export function vistaAdminPersonas({ sesion }) {
       };
 
       raiz.querySelector('#fp-texto').addEventListener('input', (e) => { filtroPersonas.texto = e.target.value; pintar({ anunciar: true }); });
-      raiz.querySelector('#fp-equipo').addEventListener('change', (e) => { filtroPersonas.equipo = e.target.value; pintar(); });
+      raiz.querySelector('#fp-lider').addEventListener('change', (e) => { filtroPersonas.lider = e.target.value; pintar(); });
       raiz.querySelector('#fp-estado').addEventListener('change', (e) => { filtroPersonas.estado = e.target.value; pintar(); });
       raiz.querySelector('[data-nueva]').addEventListener('click', () => editarPersona(null, sesion));
       pintar();
@@ -393,12 +390,15 @@ function camposPersona(p, sesion) {
       opciones: [{ valor: '', label: 'Sin cargo (no se evalúa)' }, ...cargos().slice().sort(ordenNombre).map((c) => ({ valor: c.id, label: `${c.nombre} · ${c.area}` }))],
       ayuda: 'Define qué habilidades se le evalúan y en qué nivel.',
     },
-    {
-      nombre: 'equipo_id', etiqueta: 'Equipo', tipo: 'select',
-      opciones: [{ valor: '', label: 'Sin equipo' }, ...equipos().slice().sort(ordenNombre).map((e) => ({ valor: e.id, label: `${e.nombre} · líder: ${nombreDe(e.lider_id)}` }))],
-      ayuda: 'Su líder es quien lidera este equipo (o el interino, si hay).',
-    },
     { nombre: 'area', etiqueta: 'Área', max: 80 },
+    {
+      nombre: 'lider_id', etiqueta: 'Líder', tipo: 'select',
+      opciones: [{ valor: '', label: 'Sin líder' }, ...personas()
+        .filter((x) => x.activo !== false && x.id !== p?.id)
+        .sort(ordenNombre)
+        .map((x) => ({ valor: x.id, label: x.area ? `${x.nombre} · ${x.area}` : x.nombre }))],
+      ayuda: 'Es quien la ve, califica su desempeño y arma su plan. Si alguien reemplaza al líder un tiempo, cámbialo acá y después devuélvelo.',
+    },
     { nombre: 'activo', etiqueta: 'Activa: puede entrar a la herramienta', tipo: 'check', deshabilitado: propia, ayuda: propia ? 'No puedes quitarte el acceso a ti mismo: pídeselo a otra persona que administre.' : 'Desactivar corta también su sesión abierta.' },
     { nombre: 'oculto', etiqueta: 'Oculta: no aparece en ninguna vista de líderes ni pares', tipo: 'check', ayuda: 'No borra nada: se deshace desmarcando.' },
     { nombre: 'admin', etiqueta: 'Administra la herramienta', tipo: 'check', deshabilitado: propia, ayuda: propia ? 'No puedes quitarte la administración a ti mismo: así nunca queda la herramienta sin nadie que la administre.' : 'Ve a toda la organización y puede cambiar cualquier registro.' },
@@ -414,6 +414,8 @@ function editarPersona(p, sesion) {
     // La misma regla del servidor (servidor/motor.ts), para no esperar su respuesta.
     validar: (v) => ({
       correo: v.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.correo) ? 'El correo no tiene un formato válido.' : '',
+      lider_id: p && v.lider_id && dependeDe(v.lider_id, p.id)
+        ? `${nombreDe(v.lider_id)} depende de ${p.nombre}: no puede ser su líder.` : '',
     }),
     async alGuardar(v, motivo) {
       // Persona y rol de administración en una sola llamada: el servidor
@@ -431,97 +433,20 @@ function editarPersona(p, sesion) {
   });
 }
 
-/* =========================================================================
-   EQUIPOS
-   ========================================================================= */
-
-export function vistaAdminEquipos() {
-  const miembros = (id) => personas().filter((p) => p.equipo_id === id && p.activo !== false);
-  const lista = equipos().slice().sort(ordenNombre);
-
-  const html = `
-    ${cabecera('#/admin/equipos', 'Equipos', 'Cada líder ve solo a los miembros de los equipos que lidera, como titular o como interino.')}
-    <section class="section" aria-labelledby="t-equipos">
-      <div class="section__head">
-        <h2 class="section__title" id="t-equipos">Todos los equipos</h2>
-        <button type="button" class="btn btn--primary btn--sm" data-nuevo>Agregar equipo</button>
-      </div>
-      <p class="section__note">${plural(lista.length, 'equipo', 'equipos')}.</p>
-      <div class="table-wrap table-wrap--sticky">
-        <table class="table">
-          <caption class="sr-only">Equipos con su área, líder, líder interino, miembros y estado.</caption>
-          <thead><tr>
-            <th scope="col">Equipo</th><th scope="col">Líder</th><th scope="col">Miembros</th>
-            <th scope="col">Estado</th><th scope="col"><span class="sr-only">Acciones</span></th>
-          </tr></thead>
-          <tbody>
-            ${lista.length ? lista.map((e) => {
-              const m = miembros(e.id);
-              return `
-              <tr class="table__row">
-                <th scope="row" class="table__rowhead">${esc(e.nombre)}<span class="linea-aparte text-xs text-muted">${esc(e.area || '—')}</span></th>
-                <td class="text-sm">${esc(nombreDe(e.lider_id) || '—')}
-                  ${e.lider_interino_id ? `<span class="linea-aparte"><span class="badge badge--warning">Interino</span> ${esc(nombreDe(e.lider_interino_id))}</span>` : ''}</td>
-                <td class="text-sm"><span class="numeric">${m.length}</span>
-                  <span class="linea-aparte text-xs text-muted">${esc(m.slice(0, 3).map((p) => p.nombre.split(' ')[0]).join(', '))}${m.length > 3 ? '…' : ''}</span></td>
-                <td>${estadoHtml(e)}</td>
-                <td class="acciones">
-                  <button type="button" class="btn btn--secondary btn--sm" data-editar="${esc(e.id)}">Editar<span class="sr-only"> ${esc(e.nombre)}</span></button>
-                  <button type="button" class="btn btn--ghost btn--sm" data-historial="${esc(e.id)}">Historial<span class="sr-only"> de ${esc(e.nombre)}</span></button>
-                </td>
-              </tr>`;
-            }).join('') : `<tr><td colspan="5">${emptyState({ title: 'Todavía no hay equipos' })}</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-    </section>`;
-
-  return {
-    html,
-    montado(raiz) {
-      raiz.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => editarEquipo(equipo(b.dataset.editar))));
-      raiz.querySelectorAll('[data-historial]').forEach((b) => b.addEventListener('click', () => verHistorial('equipo', b.dataset.historial)));
-      raiz.querySelector('[data-nuevo]').addEventListener('click', () => editarEquipo(null));
-      sincronizarScrollables(raiz);
-    },
-  };
+/** Quienes hoy lideran a alguien, para el filtro de Personas. */
+function lideres() {
+  const ids = new Set(personas().map((p) => p.lider_id).filter(Boolean));
+  return [...ids].map((id) => persona(id)).filter(Boolean).sort(ordenNombre);
 }
 
-function editarEquipo(e) {
-  // Quien es miembro del equipo no puede liderarlo: se vería a sí mismo como
-  // reporte. El servidor lo rechaza igual; acá ni se ofrece.
-  const noMiembro = (p) => !e || p.equipo_id !== e.id;
-  abrirFormulario({
-    titulo: e ? `Editar ${e.nombre}` : 'Agregar equipo',
-    lede: e ? '' : 'Después, en Personas, asigna a cada miembro a este equipo.',
-    campos: [
-      { nombre: 'nombre', etiqueta: 'Nombre del equipo', obligatorio: true },
-      { nombre: 'area', etiqueta: 'Área', max: 80 },
-      { nombre: 'lider_id', etiqueta: 'Líder titular', tipo: 'select', obligatorio: true, opciones: opcionesPersonas('Elige una persona', noMiembro) },
-      {
-        nombre: 'lider_interino_id', etiqueta: 'Líder interino', tipo: 'select', opciones: opcionesPersonas('Sin interino', noMiembro),
-        ayuda: 'Para una vacante o una ausencia: ve y evalúa al equipo mientras esté asignado. Al quitarlo, el acceso vuelve solo al titular.',
-      },
-      { nombre: 'oculto', etiqueta: 'Oculto: su líder deja de ver a este equipo', tipo: 'check' },
-    ],
-    valores: e ? { ...e } : { oculto: false },
-    conMotivo: Boolean(e),
-    validar: (v) => ({
-      lider_interino_id: v.lider_interino_id && v.lider_interino_id === v.lider_id
-        ? 'El interino tiene que ser otra persona: el titular ya lidera el equipo.' : '',
-    }),
-    async alGuardar(v, motivo) {
-      if (!e) {
-        await crear('equipo', v);
-        toast(`Equipo «${v.nombre}» creado.`, 'success');
-        return;
-      }
-      const cambios = diferencias(e, v);
-      if (!Object.keys(cambios).length) { toast('No había cambios que guardar.', 'info'); return; }
-      await actualizar('equipo', e.id, cambios, motivo);
-      toast(`Cambios guardados en ${v.nombre}.`, 'success');
-    },
-  });
+/** ¿`id` está debajo de `jefeId` en la cadena de líderes? (lo mismo valida el servidor) */
+function dependeDe(id, jefeId) {
+  const vistos = new Set();
+  for (let x = persona(id); x && !vistos.has(x.id); x = persona(x.lider_id)) {
+    if (x.id === jefeId) return true;
+    vistos.add(x.id);
+  }
+  return false;
 }
 
 /* =========================================================================
@@ -1471,7 +1396,7 @@ export function vistaAdminFormulas() {
    ========================================================================= */
 
 export const ACCIONES = {
-  'sesion.ingreso': 'Entró', crear: 'Creó', renombrar: 'Renombró', editar: 'Editó', mover: 'Cambió de equipo',
+  'sesion.ingreso': 'Entró', crear: 'Creó', renombrar: 'Renombró', editar: 'Editó', mover: 'Cambió de equipo (antes)',
   ocultar: 'Ocultó', mostrar: 'Volvió a mostrar', activar: 'Activó', desactivar: 'Desactivó',
   'cambiar-lider': 'Cambió el líder', 'asignar-interino': 'Asignó líder interino', 'quitar-interino': 'Quitó el líder interino',
   'agregar-habilidad': 'Agregó una habilidad', 'quitar-habilidad': 'Quitó una habilidad',
@@ -1488,8 +1413,8 @@ const CUALQUIER = {
 };
 const ENTIDADES = { persona: 'Persona', equipo: 'Equipo', cargo: 'Cargo', habilidad: 'Habilidad', plan: 'Plan', config: 'Ajuste', modelo: 'Fórmula' };
 const CAMPOS = {
-  nombre: 'Nombre', correo: 'Correo', cargo_id: 'Cargo', equipo_id: 'Equipo', area: 'Área', activo: 'Activa',
-  activa: 'Activa', oculto: 'Oculto', lider_id: 'Líder titular', lider_interino_id: 'Líder interino',
+  nombre: 'Nombre', correo: 'Correo', cargo_id: 'Cargo', equipo_id: 'Equipo (antes)', area: 'Área', activo: 'Activa',
+  activa: 'Activa', oculto: 'Oculto', lider_id: 'Líder', lider_interino_id: 'Líder interino (antes)',
   tipo: 'Categoría', departamento: 'Departamento', descripcion: 'Descripción', valor: 'Valor',
   nivel_basico: 'Nivel Básico', nivel_intermedio: 'Nivel Intermedio', nivel_avanzado: 'Nivel Avanzado', nivel_experto: 'Nivel Experto',
   titulo: 'Título', objetivo: 'Objetivo', propuesta: 'Propuesta', skill_ids: 'Habilidades', administrador: 'Administración',
@@ -1507,7 +1432,6 @@ export function campoLegible(c) {
 export function legible(campo, valor) {
   if (!valor) return '';
   if (/lider|interino|par evaluador/.test(campo ?? '')) return persona(valor)?.nombre ?? valor;
-  if (campo === 'equipo_id') return equipo(valor)?.nombre ?? valor;
   if (campo === 'cargo_id') return cargo(valor)?.nombre ?? valor;
   if (NIVEL_ES[valor]) return NIVEL_ES[valor];
   if (/^[[{]/.test(valor)) return formulaLegible(valor);
@@ -1570,7 +1494,7 @@ export function vistaAdminAuditoria() {
                 <option value="">Cualquiera</option>
                 <optgroup label="Por tipo">${Object.entries(CUALQUIER).map(([k, v]) => `<option value="${k}|" ${f.registro === `${k}|` ? 'selected' : ''}>${v}</option>`).join('')}</optgroup>
                 <optgroup label="Una persona">${personas().slice().sort(ordenNombre).map((p) => `<option value="persona|${esc(p.id)}" ${f.registro === `persona|${p.id}` ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</optgroup>
-                <optgroup label="Un equipo (incluye a sus miembros)">${equipos().slice().sort(ordenNombre).map((e) => `<option value="equipo|${esc(e.id)}" ${f.registro === `equipo|${e.id}` ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('')}</optgroup>
+                <optgroup label="Las personas de un líder">${lideres().map((l) => `<option value="lider|${esc(l.id)}" ${f.registro === `lider|${l.id}` ? 'selected' : ''}>${esc(l.nombre)}</option>`).join('')}</optgroup>
                 <optgroup label="Un cargo">${cargos().slice().sort(ordenNombre).map((c) => `<option value="cargo|${esc(c.id)}" ${f.registro === `cargo|${c.id}` ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</optgroup>
               </select>
             </div>
@@ -1623,8 +1547,8 @@ export function vistaAdminAuditoria() {
         let r;
         try {
           r = await withBusy(filtrar, () => auditoria({
-            entidad: tipo === 'equipo' && id ? '' : tipo, entidadId: tipo === 'equipo' ? '' : id,
-            equipoId: tipo === 'equipo' ? id : '', actorId: f.actorId,
+            entidad: tipo === 'lider' ? '' : tipo, entidadId: tipo === 'lider' ? '' : id,
+            liderId: tipo === 'lider' ? id : '', actorId: f.actorId,
             texto: f.texto, desde: aTs(f.desde), hasta: aTs(f.hasta, true),
           }, f.pagina, 100), { label: 'Consultando…' });
         } catch (e) {

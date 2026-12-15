@@ -10,11 +10,11 @@
    ========================================================================= */
 
 import {
-  esc, icon, emptyState, estadoTareaHtml, fmtNum, interinoHtml, pasoTareaHtml, pasoPendiente,
+  esc, icon, emptyState, estadoTareaHtml, fmtNum, pasoTareaHtml, pasoPendiente,
 } from '../lib/ui.js';
 import {
   cargo, pendientes, perfil, reportesDirectos, ronda, personasEvaluadas,
-  areasConCargos, estadoEvaluacion, esInterino, personas, administracion,
+  areasConCargos, estadoEvaluacion, personas, administracion,
   evaluacionesDe, persona, pasoDelLider, progresoDe,
 } from '../lib/almacen.js';
 import { preguntasDe } from './evaluar.js';
@@ -124,8 +124,7 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
           <li class="tareas__fila">
             <span class="tareas__quien">
               <a href="#/persona/${esc(f.p.id)}"><b>${esc(f.p.nombre)}</b></a>
-              <span class="text-sm text-muted">${esc(cargo(f.p.cargo_id)?.nombre ?? '')}${
-                esInterino(f.p) ? ` ${interinoHtml()}` : ''}</span>
+              <span class="text-sm text-muted">${esc(cargo(f.p.cargo_id)?.nombre ?? '')}</span>
             </span>
             ${pasoTareaHtml({
               paso: f.paso, id: f.p.id, nombre: f.p.nombre, abierta, primaria: primaria && f === primeraFalta,

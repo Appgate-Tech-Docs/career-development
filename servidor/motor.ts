@@ -37,6 +37,8 @@ interface Fuente {
   leer(tabla: string): { columnas: string[]; valores: Valor[][] };
   agregarFilas(tabla: string, valores: Valor[][]): void;
   actualizarCelda(tabla: string, fila: number, columna: number, valor: Valor): void;
+  /** Para fuentes en memoria: agrega una columna que el libro no tenía. */
+  agregarColumna?(tabla: string, columna: string): void;
 }
 
 // `teams` es el mismo aviso para un chat de Teams (admite <p> y <b>, no estilos).
@@ -88,6 +90,14 @@ class Contexto {
     if (hit) return hit;
     const crudo = this.fuente.leer(nombre);
     const columnas = crudo.columnas.map((c) => String(c).trim());
+    // Columnas que llegaron después del primer libro: en Excel las crea `main`;
+    // en una fuente en memoria se agregan acá, vacías.
+    for (const c of COLUMNAS_SI_FALTAN[nombre] ?? []) {
+      if (columnas.indexOf(c) >= 0) continue;
+      columnas.push(c);
+      crudo.valores.forEach((v) => v.push(''));
+      if (this.fuente.agregarColumna) this.fuente.agregarColumna(nombre, c);
+    }
     const filas: Fila[] = [];
     crudo.valores.forEach((v, i) => {
       if (v[0] === '' || v[0] === null || v[0] === undefined) return;
@@ -257,7 +267,15 @@ function main(workbook: ExcelScript.Workbook, peticion: string, entropia: string
       continue;
     }
     const todo = t.getRange().getValues();
-    libro[nombre] = { columnas: (todo[0] ?? []).map((c) => String(c)), valores: todo.slice(1) };
+    const columnas = (todo[0] ?? []).map((c) => String(c));
+    const valores = todo.slice(1);
+    for (const c of COLUMNAS_SI_FALTAN[nombre] ?? []) {
+      if (columnas.map((x) => x.trim()).indexOf(c) >= 0) continue;
+      t.addColumn(-1, null, c);
+      columnas.push(c);
+      valores.forEach((v) => v.push(''));
+    }
+    libro[nombre] = { columnas, valores };
   }
 
   const celdas: { tabla: string; fila: number; columna: number; valor: Valor }[] = [];
@@ -309,6 +327,14 @@ function soloCabecera(tabla: string, accion: string): boolean {
   return Boolean(lectores) && accion !== '' && lectores.indexOf(accion) < 0;
 }
 
+/**
+ * Columnas que se agregan solas a una tabla que ya existe. `lider_id` llegó
+ * cuando se quitaron los equipos (15-12-2026): cada persona tiene su líder.
+ */
+const COLUMNAS_SI_FALTAN: { [tabla: string]: string[] } = {
+  Personas: ['lider_id'],
+};
+
 /** Columnas de las tablas que `main` crea si el libro todavía no las tiene. */
 const CREAR_SI_FALTA: { [tabla: string]: string[] } = {
   SugerenciasIA: [
@@ -353,6 +379,7 @@ const CON_INICIO = [
 ];
 
 function despachar(ctx: Contexto, p: Peticion): Salida {
+  migrarLideres(ctx);
   const salida = despacharAccion(ctx, p);
   const r = salida.respuesta;
   const accion = texto(p.accion);
@@ -581,30 +608,22 @@ function salir(ctx: Contexto, u: Usuario): Respuesta {
 /* -------------------------------------------------------------------------
    Alcance: la única definición de quién ve a quién
    -------------------------------------------------------------------------
-   Un líder ve a los miembros de los equipos que lidera, como titular o como
-   interino. Nada más: ni los equipos de sus reportes ni los de otros líderes.
+   Un líder ve a las personas que tienen a él como líder (`lider_id`). Nada
+   más: ni los reportes de sus reportes ni los de otros líderes. Ya no hay
+   equipos ni líderes interinos (decisión de HR, 15-12-2026): si alguien
+   reemplaza a un líder un tiempo, se cambia el líder de esas personas.
 
    Si un día la regla cambia (por ejemplo, ver también el equipo extendido),
-   se cambia `equiposQueLidera` y nada más: el resto de las respuestas se
-   arman a partir de ella.
+   se cambia `reportes` y nada más: el resto de las respuestas se arman a
+   partir de ella.
    ------------------------------------------------------------------------- */
 
 function persona(ctx: Contexto, id: string): Fila | null {
   return ctx.filas('Personas').find((p) => texto(p.id) === id) ?? null;
 }
 
-function equipo(ctx: Contexto, id: string): Fila | null {
-  return id ? ctx.filas('Equipos').find((e) => texto(e.id) === id) ?? null : null;
-}
-
 function esAdmin(ctx: Contexto, id: string): boolean {
   return ctx.filas('Administradores').some((a) => texto(a.persona_id) === id && verdadero(a.activo));
-}
-
-function equiposQueLidera(ctx: Contexto, id: string): Set<string> {
-  return new Set(ctx.filas('Equipos')
-    .filter((e) => !verdadero(e.oculto) && (texto(e.lider_id) === id || texto(e.lider_interino_id) === id))
-    .map((e) => texto(e.id)));
 }
 
 function visible(p: Fila): boolean {
@@ -612,8 +631,7 @@ function visible(p: Fila): boolean {
 }
 
 function reportes(ctx: Contexto, id: string): Fila[] {
-  const eqs = equiposQueLidera(ctx, id);
-  return ctx.filas('Personas').filter((p) => texto(p.id) !== id && eqs.has(texto(p.equipo_id)) && visible(p));
+  return ctx.filas('Personas').filter((p) => texto(p.id) !== id && liderDe(ctx, p) === id && visible(p));
 }
 
 function rondaActiva(ctx: Contexto): string {
@@ -637,11 +655,31 @@ function relacion(ctx: Contexto, u: Usuario, otroId: string): Relacion {
   return null;
 }
 
-/** Líder efectivo de una persona: el interino de su equipo si hay, si no el titular. */
-function liderDe(ctx: Contexto, p: Fila): string {
-  const e = equipo(ctx, texto(p.equipo_id));
-  if (!e) return '';
-  return texto(e.lider_interino_id) || texto(e.lider_id);
+/** El líder de una persona. `ctx` queda por si un día se deriva de otra tabla. */
+function liderDe(_ctx: Contexto, p: Fila): string {
+  return texto(p.lider_id);
+}
+
+/**
+ * Paso de equipos a líder por persona. Quien todavía tiene equipo y no tiene
+ * líder recibe el titular de su equipo (el interino ya no existe), y el
+ * equipo se borra de su fila: así esto corre una sola vez por persona, y un
+ * líder que el admin deje vacío después no vuelve a llenarse.
+ */
+function migrarLideres(ctx: Contexto): void {
+  let equipos: Fila[];
+  try { equipos = ctx.filas('Equipos'); } catch { return; }
+  for (const p of ctx.filas('Personas')) {
+    const eq = texto(p.equipo_id);
+    if (!eq) continue;
+    if (!texto(p.lider_id)) {
+      const e = equipos.find((x) => texto(x.id) === eq);
+      const l = e ? texto(e.lider_id) : '';
+      if (l && l !== texto(p.id)) p.lider_id = l;
+    }
+    p.equipo_id = '';
+    ctx.marcar('Personas', p);
+  }
 }
 
 /* -------------------------------------------------------------------------
@@ -709,7 +747,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     const id = texto(p.id);
     const cargoId = texto(p.cargo_id);
     const s: { [k: string]: unknown } = {
-      id, nombre: texto(p.nombre), area: texto(p.area), equipo_id: texto(p.equipo_id),
+      id, nombre: texto(p.nombre), area: texto(p.area),
       cargo_id: cargoId && cargoVigente(ctx, cargoId, admin) ? cargoId : null,
       lider_id: liderDe(ctx, p) || null,
       relacion: rel.get(id) ?? null,
@@ -797,19 +835,6 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     })
     .map((x) => salidaPrioridad(ctx, x, admin || misReportesIds.has(texto(x.persona_id))));
 
-  const equiposVistos = new Set<string>(personasSalida.map((p) => texto(p.equipo_id)).filter(Boolean));
-  equiposQueLidera(ctx, u.id).forEach((id) => equiposVistos.add(id));
-  const equipos = ctx.filas('Equipos')
-    .filter((e) => admin || equiposVistos.has(texto(e.id)))
-    .map((e) => {
-      const s: { [k: string]: unknown } = {
-        id: texto(e.id), nombre: texto(e.nombre), area: texto(e.area),
-        lider_id: texto(e.lider_id) || null, lider_interino_id: texto(e.lider_interino_id) || null,
-      };
-      if (admin) s.oculto = verdadero(e.oculto);
-      return s;
-    });
-
   const modelo = modeloDe(ctx);
 
   const roles: string[] = [];
@@ -823,7 +848,6 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     usuario: {
       id: u.id, nombre: u.nombre, roles,
       evalua_como_par: Array.from(misPares),
-      equipos_que_lidera: Array.from(equiposQueLidera(ctx, u.id)),
     },
     ronda: {
       id: ronda,
@@ -836,7 +860,6 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     catalogo,
     cargos,
     personas: personasSalida,
-    equipos,
     evaluaciones: { columnas: ['persona_id', 'skill_id', 'rol', 'puntaje', 'evaluador', 'comentario'], filas: evals },
     nivelacion: { columnas: ['persona_id', 'skill_id', 'nivel'], filas: nivelacion },
     progreso,
@@ -994,7 +1017,7 @@ function guardarNivelacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
   if (cambios) {
     auditar(ctx, u, {
       accion: 'nivelacion.guardar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
-      equipo_id: texto(p.equipo_id), detalle: `${cambios} niveles asignados o cambiados`,
+      equipo_id: liderDe(ctx, p), detalle: `${cambios} niveles asignados o cambiados`,
     });
   }
   return { ok: true, cambios };
@@ -1072,7 +1095,7 @@ function guardarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
   auditar(ctx, u, {
     accion: existentes.length ? 'evaluacion.actualizar' : 'evaluacion.enviar',
     entidad: 'persona', entidad_id: evaluadoId, entidad_nombre: texto(evaluado.nombre),
-    equipo_id: texto(evaluado.equipo_id),
+    equipo_id: liderDe(ctx, evaluado),
     detalle: `${rol} · ${Object.keys(limpias).length} habilidades · ${cambiadas} con cambios`,
   });
   const s = estadoEvaluacion(ctx, evaluadoId);
@@ -1135,7 +1158,7 @@ function fijarPar(ctx: Contexto, u: Usuario, evaluado: Fila, evaluadorId: string
   auditar(ctx, u, {
     accion: evaluadorId ? 'asignar-par' : 'quitar-par', entidad: 'persona', entidad_id: evaluadoId,
     entidad_nombre: texto(evaluado.nombre), campo: 'par evaluador', antes: nombre(anterior), despues: nombre(evaluadorId),
-    equipo_id: texto(evaluado.equipo_id),
+    equipo_id: liderDe(ctx, evaluado),
     detalle: [motivo, anuladas ? `${anuladas} notas del par anterior anuladas` : ''].filter(Boolean).join(' · '),
   });
   return { ok: true, cambios: 1, anuladas };
@@ -1158,7 +1181,7 @@ function aprobarEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
   if (!s.completa) fallar('incompleta', 'Todavía falta que alguno de los tres termine de calificar.');
   ctx.agregar('Cierres', { ronda_id: rondaActiva(ctx), persona_id: personaId, aprobado_por: u.id, ts: ctx.ahora, fecha: fechaLegible(ctx.ahora), activo: true });
   auditar(ctx, u, {
-    accion: 'evaluacion.aprobar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),
+    accion: 'evaluacion.aprobar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: liderDe(ctx, p),
   });
   // Las brechas más grandes quedan pedidas a la IA: cuando el líder llegue al
   // plan, sus sugerencias ya están listas.
@@ -1174,7 +1197,7 @@ function adminReabrir(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): R
   const p = persona(ctx, personaId);
   auditar(ctx, u, {
     accion: 'evaluacion.reabrir', entidad: 'persona', entidad_id: personaId, entidad_nombre: p ? texto(p.nombre) : personaId,
-    equipo_id: p ? texto(p.equipo_id) : '', detalle: recortar(d.motivo, 500),
+    equipo_id: p ? liderDe(ctx, p) : '', detalle: recortar(d.motivo, 500),
   });
   return { ok: true, cambios: 1 };
 }
@@ -1255,7 +1278,7 @@ function guardarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }
       if (campo.indexOf('propuesta') === 0 || campo === 'skill_id' || campo === 'cursos10') {
         auditar(ctx, u, {
           accion: 'plan.editar', entidad: 'plan', entidad_id: id, entidad_nombre: `${skillNombre(ctx, skillId)} · ${texto(p.nombre)}`,
-          campo, antes: texto(fila[campo]), despues: texto(valores[campo]), equipo_id: texto(p.equipo_id),
+          campo, antes: texto(fila[campo]), despues: texto(valores[campo]), equipo_id: liderDe(ctx, p),
         });
       }
       fila[campo] = valores[campo];
@@ -1277,7 +1300,7 @@ function guardarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }
   });
   auditar(ctx, u, {
     accion: 'plan.crear', entidad: 'plan', entidad_id: texto(nueva.id), entidad_nombre: `${skillNombre(ctx, skillId)} · ${texto(p.nombre)}`,
-    equipo_id: texto(p.equipo_id),
+    equipo_id: liderDe(ctx, p),
   });
   return { ok: true, prioridad: salidaPrioridad(ctx, nueva, true) };
 }
@@ -1313,7 +1336,7 @@ function estadoPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
   auditar(ctx, u, {
     accion: 'plan.estado', entidad: 'plan', entidad_id: texto(fila.id),
     entidad_nombre: `${skillNombre(ctx, texto(fila.skill_id))} · ${p ? texto(p.nombre) : ''}`,
-    campo: `estado ${metodo} %`, antes, despues: estado, equipo_id: p ? texto(p.equipo_id) : '',
+    campo: `estado ${metodo} %`, antes, despues: estado, equipo_id: p ? liderDe(ctx, p) : '',
   });
   return { ok: true, cambios: 1, prioridad: salidaPrioridad(ctx, fila, r !== 'yo') };
 }
@@ -1328,7 +1351,7 @@ function borrarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
   ctx.marcar('Prioridades', fila);
   auditar(ctx, u, {
     accion: 'plan.borrar', entidad: 'plan', entidad_id: texto(fila.id),
-    entidad_nombre: `${skillNombre(ctx, texto(fila.skill_id))} · ${texto(p.nombre)}`, equipo_id: texto(p.equipo_id),
+    entidad_nombre: `${skillNombre(ctx, texto(fila.skill_id))} · ${texto(p.nombre)}`, equipo_id: liderDe(ctx, p),
   });
   return { ok: true };
 }
@@ -1340,8 +1363,7 @@ function borrarPrioridad(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
 interface Entidad { tabla: string; campos: string[]; booleanos: string[]; }
 
 const ENTIDADES: { [nombre: string]: Entidad } = {
-  persona: { tabla: 'Personas', campos: ['nombre', 'correo', 'cargo_id', 'equipo_id', 'area', 'activo', 'oculto'], booleanos: ['activo', 'oculto'] },
-  equipo: { tabla: 'Equipos', campos: ['nombre', 'area', 'lider_id', 'lider_interino_id', 'oculto'], booleanos: ['oculto'] },
+  persona: { tabla: 'Personas', campos: ['nombre', 'correo', 'cargo_id', 'lider_id', 'area', 'activo', 'oculto'], booleanos: ['activo', 'oculto'] },
   cargo: { tabla: 'Cargos', campos: ['nombre', 'area', 'oculto'], booleanos: ['oculto'] },
   habilidad: {
     tabla: 'Habilidades',
@@ -1378,21 +1400,20 @@ function validarCampo(ctx: Contexto, entidad: string, f: Fila | null, campo: str
     return c;
   }
   if (campo === 'cargo_id' && t && !ctx.filas('Cargos').some((c) => texto(c.id) === t)) fallar('datos', 'Ese cargo no existe.');
-  if (campo === 'equipo_id' && t && !equipo(ctx, t)) fallar('datos', 'Ese equipo no existe.');
-  if (campo === 'lider_id' || campo === 'lider_interino_id') {
-    if (t) {
-      const l = persona(ctx, t);
-      if (!l || !verdadero(l.activo)) fallar('datos', 'El líder tiene que ser una persona activa.');
-      // Quien lidera un equipo no puede ser miembro de ese mismo equipo: se
-      // vería a sí mismo como reporte y evaluaría su propio desempeño como líder.
-      if (f && texto((l as Fila).equipo_id) === texto(f.id)) fallar('datos', 'Esa persona es miembro de este equipo; no puede liderarlo.');
-    }
-    if (campo === 'lider_id' && !t) fallar('datos', 'Un equipo necesita un líder titular. Para un reemplazo temporal usa el líder interino.');
-  }
-  if (entidad === 'persona' && campo === 'equipo_id' && t && f) {
-    const e = equipo(ctx, t) as Fila;
-    if (texto(e.lider_id) === texto(f.id) || texto(e.lider_interino_id) === texto(f.id)) {
-      fallar('datos', 'Esta persona lidera ese equipo; no puede ser miembro de él.');
+  if (entidad === 'persona' && campo === 'lider_id' && t) {
+    const l = persona(ctx, t);
+    if (!l || !verdadero(l.activo)) fallar('datos', 'El líder tiene que ser una persona activa.');
+    if (f && t === texto(f.id)) fallar('datos', 'Una persona no puede ser su propia líder.');
+    // Sin ciclos: subiendo desde el líder nuevo no se puede llegar a esta
+    // persona, o los dos se verían como reporte del otro.
+    if (f) {
+      const vistos = new Set<string>();
+      let x: Fila | null = l;
+      while (x && !vistos.has(texto(x.id))) {
+        if (texto(x.id) === texto(f.id)) fallar('datos', `${texto((l as Fila).nombre)} depende de ${texto(f.nombre)}: no puede ser su líder.`);
+        vistos.add(texto(x.id));
+        x = persona(ctx, liderDe(ctx, x));
+      }
     }
   }
   if (entidad === 'habilidad' && campo === 'tipo' && TIPOS.indexOf(t) < 0) fallar('datos', `La categoría debe ser ${TIPOS.join(', ')}.`);
@@ -1403,10 +1424,9 @@ function nombreEntidad(entidad: string, f: Fila): string {
   return entidad === 'config' ? texto(f.clave) : texto(f.nombre);
 }
 
+/** Para la auditoría: el líder de la persona afectada (la columna se sigue llamando equipo_id). */
 function equipoDeEntidad(entidad: string, f: Fila): string {
-  if (entidad === 'persona') return texto(f.equipo_id);
-  if (entidad === 'equipo') return texto(f.id);
-  return '';
+  return entidad === 'persona' ? texto(f.lider_id) : '';
 }
 
 function adminActualizar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
@@ -1449,8 +1469,8 @@ function adminActualizar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
     auditar(ctx, u, {
       accion: accionDeCampo(campo, nuevos[campo]), entidad, entidad_id: id, entidad_nombre: nombreEntidad(entidad, f),
       campo, antes: texto(antes), despues: texto(nuevos[campo]),
-      // Un cambio de equipo queda en los dos equipos: el de origen y el de destino.
-      equipo_id: campo === 'equipo_id' ? `${equipoAntes} → ${texto(nuevos[campo])}` : equipoDeEntidad(entidad, f),
+      // Un cambio de líder queda con los dos líderes: el de antes y el nuevo.
+      equipo_id: campo === 'lider_id' ? `${equipoAntes} → ${texto(nuevos[campo])}` : equipoDeEntidad(entidad, f),
       detalle: motivo,
     });
   }
@@ -1626,8 +1646,6 @@ function accionDeCampo(campo: string, v: Valor): string {
   if (campo === 'oculto') return verdadero(v) ? 'ocultar' : 'mostrar';
   if (campo === 'activo' || campo === 'activa') return verdadero(v) ? 'activar' : 'desactivar';
   if (campo === 'nombre') return 'renombrar';
-  if (campo === 'equipo_id') return 'mover';
-  if (campo === 'lider_interino_id') return v ? 'asignar-interino' : 'quitar-interino';
   if (campo === 'lider_id') return 'cambiar-lider';
   return 'editar';
 }
@@ -1643,12 +1661,11 @@ function adminCrear(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Res
   }
   if (!texto(fila.nombre)) fallar('datos', 'Falta el nombre.');
   if (entidad === 'persona' && !texto(fila.correo)) fallar('datos', 'Una persona necesita correo para poder entrar.');
-  if (entidad === 'equipo' && !texto(fila.lider_id)) fallar('datos', 'Un equipo necesita líder.');
   if (entidad === 'habilidad' && !texto(fila.tipo)) fallar('datos', 'Falta la categoría.');
 
   // Ids legibles y estables: se derivan del nombre y no cambian al renombrar,
   // así las evaluaciones y la auditoría siguen apuntando al mismo registro.
-  const prefijo = entidad === 'equipo' ? 'eq-' : entidad === 'habilidad' ? `${texto(fila.tipo).charAt(0).toLowerCase()}-` : '';
+  const prefijo = entidad === 'habilidad' ? `${texto(fila.tipo).charAt(0).toLowerCase()}-` : '';
   const base = `${prefijo}${slug(texto(fila.nombre))}`;
   const usados = new Set(ctx.filas(def.tabla).map((x) => texto(x.id)));
   let id = base;
@@ -1723,7 +1740,7 @@ function adminAdministrador(ctx: Contexto, u: Usuario, d: { [k: string]: unknown
   auditar(ctx, u, {
     accion: activo ? 'dar-admin' : 'quitar-admin', entidad: 'persona', entidad_id: personaId,
     entidad_nombre: texto(p.nombre), campo: 'administrador', antes: activo ? 'no' : 'sí', despues: activo ? 'sí' : 'no',
-    equipo_id: texto(p.equipo_id), detalle: recortar(d.motivo, 500),
+    equipo_id: liderDe(ctx, p), detalle: recortar(d.motivo, 500),
   });
   return { ok: true, cambios: 1 };
 }
@@ -1744,7 +1761,7 @@ function adminAnularEvaluacion(ctx: Contexto, u: Usuario, d: { [k: string]: unkn
     accion: anular ? 'anular-evaluacion' : 'restaurar-evaluacion', entidad: 'persona', entidad_id: evaluadoId,
     entidad_nombre: texto(evaluado.nombre), campo: `evaluación ${rol}`,
     detalle: `${filas.length} respuestas de ${evaluador ? texto(evaluador.nombre) : evaluadorId}. ${recortar(d.motivo, 400)}`.trim(),
-    equipo_id: texto(evaluado.equipo_id),
+    equipo_id: liderDe(ctx, evaluado),
   });
   return { ok: true, cambios: filas.length };
 }
@@ -1907,7 +1924,7 @@ function pedirSugerenciaIA(ctx: Contexto, u: Usuario, d: { [k: string]: unknown 
   if (nueva) {
     auditar(ctx, u, {
       accion: 'ia.solicitud', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre),
-      equipo_id: texto(p.equipo_id), detalle: skillNombre(ctx, skillId),
+      equipo_id: liderDe(ctx, p), detalle: skillNombre(ctx, skillId),
     });
   }
   return { ok: true, sugerencia: salidaSugerencia(fila) };
@@ -2032,7 +2049,7 @@ function iaGuardar(ctx: Contexto, d: { [k: string]: unknown }): Respuesta {
   ctx.marcar('SugerenciasIA', fila);
   auditar(ctx, { id: 'ia', nombre: 'IA (n8n)' }, {
     accion: 'ia.sugerencia', entidad: 'persona', entidad_id: texto(fila.persona_id), entidad_nombre: p ? texto(p.nombre) : texto(fila.persona_id),
-    equipo_id: p ? texto(p.equipo_id) : '', detalle: skillNombre(ctx, texto(fila.skill_id)),
+    equipo_id: p ? liderDe(ctx, p) : '', detalle: skillNombre(ctx, texto(fila.skill_id)),
   });
   return { ok: true, estado: 'lista' };
 }
@@ -2062,7 +2079,7 @@ function adminImportar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): 
     buscarEntidad(ctx, 'cargo', cargoId);
     auditar(ctx, u, {
       accion: 'editar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), campo: 'cargo_id',
-      antes: texto(p.cargo_id), despues: cargoId, equipo_id: texto(p.equipo_id), detalle: `Importación de ${archivo}`,
+      antes: texto(p.cargo_id), despues: cargoId, equipo_id: liderDe(ctx, p), detalle: `Importación de ${archivo}`,
     });
     p.cargo_id = cargoId;
     ctx.marcar('Personas', p);
@@ -2150,7 +2167,7 @@ function adminImportar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): 
     encolarBrechas(ctx, u, p);
   }
   auditar(ctx, u, {
-    accion: 'importar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: texto(p.equipo_id),
+    accion: 'importar', entidad: 'persona', entidad_id: personaId, entidad_nombre: texto(p.nombre), equipo_id: liderDe(ctx, p),
     detalle: `${archivo}: ${nNiveles} niveles, ${nNotas} notas, ${nPrioridades} prioridades${aprobada ? ', aprobada' : ''}`,
   });
   return { ok: true, niveles: nNiveles, notas: nNotas, prioridades: nPrioridades, aprobada };
@@ -2179,7 +2196,8 @@ function adminAuditoria(ctx: Contexto, d: { [k: string]: unknown }): Respuesta {
   const entidad = texto(f.entidad);
   const entidadId = texto(f.entidadId);
   const actorId = texto(f.actorId);
-  const equipoId = texto(f.equipoId);
+  // El filtro «por líder» busca en la columna equipo_id, que ahora guarda el líder.
+  const equipoId = texto(f.liderId) || texto(f.equipoId);
   const accion = texto(f.accion);
   const desde = Number(f.desde) || 0;
   const hasta = Number(f.hasta) || Number.MAX_SAFE_INTEGER;

@@ -18,12 +18,12 @@
 import {
   esc, icon, scoreHtml, gapHtml, totalConCumplimiento, avisosHtml,
   emptyState, sincronizarScrollables, toast, withBusy, confirmar,
-  fmtNum, deHtml, interinoHtml,
+  fmtNum, deHtml,
 } from '../lib/ui.js';
 import {
   perfil, persona, cargo, avisosEquipo, CATEGORIAS, rolDeEvaluacion, describirPesos, evaluadoresIguales,
   matrizDeGrupo, EJE_MATRIZ, numeroCuadrante, planDe, ronda, estadoEvaluacion, categoriasSinPrioridad, modeloVigente, NIVEL_ES,
-  reportesDirectos, esInterino, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
+  reportesDirectos, pasoDelLider, candidatosPar, elegirPar, aprobarEvaluacion, reabrirEvaluacion,
 } from '../lib/almacen.js';
 import { conceptoEs } from '../lib/modelo.js';
 import {
@@ -151,8 +151,7 @@ export function vistaPersona({ sesion, params }) {
         ${icon('chevronRight', { className: 'rotate-180' })} ${esSuLider ? 'Volver a Mi equipo' : 'Volver a la organización'}
       </a>
       <h1 class="page-header__title" tabindex="-1">${esc(p.nombre)}</h1>
-      <p class="page-header__lede">${esc(cargo(p.cargo_id)?.nombre ?? '')} · ${esc(p.area)}${
-        esInterino(p) ? ` · ${interinoHtml()}` : ''}</p>
+      <p class="page-header__lede">${esc(cargo(p.cargo_id)?.nombre ?? '')} · ${esc(p.area)}</p>
       ${pager}
     </div>
 

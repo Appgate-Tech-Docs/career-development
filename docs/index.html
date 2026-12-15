@@ -75,7 +75,7 @@ import { vistaPlan, puedeSalirDelPlan } from './vistas/plan.js';
 import { vistaCatalogo } from './vistas/catalogo.js';
 import { vistaOrganizacion } from './vistas/organizacion.js';
 import {
-  vistaAdminPersonas, vistaAdminEquipos, vistaAdminCargos, vistaAdminPares,
+  vistaAdminPersonas, vistaAdminCargos, vistaAdminPares,
   vistaAdminAuditoria, vistaAdminRonda, vistaAdminFormulas,
 } from './vistas/admin.js';
 
@@ -96,7 +96,6 @@ ruta('#/plan/:id', vistaPlan);
 ruta('#/organizacion', vistaOrganizacion, { rol: 'admin' });
 ruta('#/admin/catalogo', vistaCatalogo, { rol: 'admin' });
 ruta('#/admin/personas', vistaAdminPersonas, { rol: 'admin' });
-ruta('#/admin/equipos', vistaAdminEquipos, { rol: 'admin' });
 ruta('#/admin/cargos', vistaAdminCargos, { rol: 'admin' });
 ruta('#/admin/pares', vistaAdminPares, { rol: 'admin' });
 ruta('#/admin/auditoria', vistaAdminAuditoria, { rol: 'admin' });

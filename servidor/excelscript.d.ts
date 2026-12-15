@@ -16,6 +16,8 @@ declare namespace ExcelScript {
     getRangeBetweenHeaderAndTotal(): Range;
     getRowCount(): number;
     addRows(index?: number, values?: (string | number | boolean)[][]): void;
+    /** -1 la agrega al final; sin valores, queda vacía. */
+    addColumn(index?: number, values?: (string | number | boolean)[] | null, name?: string): void;
     setName(name: string): void;
   }
   interface Worksheet {

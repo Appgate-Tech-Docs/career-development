@@ -162,7 +162,6 @@ export function deHtml(parte, total) {
 }
 
 /** Quien lidera a la persona solo de forma interina. Mismo texto en todas las pantallas. */
-export const interinoHtml = () => '<span class="badge badge--neutral">Liderazgo interino</span>';
 
 /* -------------------------------------------------------------------------
    Pasos de la evaluación, mirados por el líder

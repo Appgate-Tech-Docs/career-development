@@ -51,7 +51,7 @@ export const ROLES = {
   colaborador: { label: 'Colaborador', descripcion: 'Se autoevalúa y revisa su propio perfil.' },
   lider: { label: 'Líder', descripcion: 'Evalúa a su equipo y revisa el estado de cada persona.' },
   par: { label: 'Par', descripcion: 'Evalúa a compañeros asignados.' },
-  admin: { label: 'Administración', descripcion: 'Ve la organización y administra personas, equipos y catálogo.' },
+  admin: { label: 'Administración', descripcion: 'Ve la organización y administra personas, cargos y catálogo.' },
 };
 
 /** A menos de estos puntos del borde de banda, el nivel se considera inestable. */
@@ -91,7 +91,6 @@ function reindexar() {
     skill: new Map(datos.catalogo.map((s) => [s.id, s])),
     cargo: new Map(datos.cargos.map((c) => [c.id, c])),
     persona: new Map(datos.personas.map((p) => [p.id, p])),
-    equipo: new Map(datos.equipos.map((e) => [e.id, e])),
   };
 }
 
@@ -115,7 +114,6 @@ function adoptar(r) {
     catalogo: r.catalogo,
     cargos: r.cargos,
     personas,
-    equipos: r.equipos ?? [],
     prioridades: r.prioridades ?? [],
     candidatos_par: r.candidatos_par ?? [],
     ia_activa: Boolean(r.ia_activa),
@@ -185,10 +183,8 @@ export const catalogo = () => datos?.catalogo ?? [];
 export const skill = (id) => idx.skill.get(id) ?? null;
 export const cargo = (id) => idx.cargo.get(id) ?? null;
 export const persona = (id) => idx.persona.get(id) ?? null;
-export const equipo = (id) => idx.equipo.get(id) ?? null;
 export const personas = () => datos?.personas ?? [];
 export const cargos = () => datos?.cargos ?? [];
-export const equipos = () => datos?.equipos ?? [];
 export const administracion = () => datos?.administracion ?? null;
 export const usuarioId = () => datos?.usuarioId ?? null;
 /** Evaluaciones de la ronda sobre una persona (lo que el servidor dejó ver). */
@@ -573,25 +569,13 @@ const redondear = (v) => (v === null || v === undefined ? null : Math.round(v * 
 
 /**
  * Reportes directos de alguien. Para quien está en sesión son los que el
- * servidor marcó como `reporte` (incluye equipos que lidera como interino);
- * para otra persona —solo lo pide la administración—, los que la tienen como
- * líder efectivo.
+ * servidor marcó como `reporte`; para otra persona —solo lo pide la
+ * administración—, los que la tienen como líder.
  */
 export const reportesDirectos = (liderId) => (liderId === datos?.usuarioId
   ? personas().filter((p) => p.relacion === 'reporte')
   : personas().filter((p) => p.lider_id === liderId && p.id !== liderId && p.activo !== false && !p.oculto));
 
-/**
- * El equipo que ve un líder: hoy, solo sus reportes directos. Si la regla
- * cambia y debe ver también el equipo extendido, el cambio va en el servidor
- * (equiposQueLidera en servidor/motor.ts); esta función ya pinta lo que llegue.
- */
-/** True si quien está en sesión lidera a esta persona solo de forma interina. */
-export function esInterino(p) {
-  const e = equipo(p?.equipo_id);
-  return Boolean(e && e.lider_interino_id && e.lider_interino_id === datos?.usuarioId
-    && e.lider_id !== datos?.usuarioId);
-}
 
 /**
  * Estado de una evaluación que le toca a quien está en sesión: 'enviada',
@@ -658,6 +642,11 @@ export function borradoresSinEnviar() {
   return n;
 }
 
+/**
+ * El equipo que ve un líder: hoy, solo sus reportes directos. Si la regla
+ * cambia y debe ver también el equipo extendido, el cambio va en el servidor
+ * (`reportes` en servidor/motor.ts); esta función ya pinta lo que llegue.
+ */
 export function equipoExtendido(liderId) {
   return reportesDirectos(liderId).map((p) => ({ persona: p, nivel: 1, directo: true }));
 }
@@ -931,7 +920,7 @@ export async function borrarPrioridad(id) {
 
 /* --- Administración -------------------------------------------------------
    Todo pasa por el servidor, que valida y audita. Después se recarga: mover a
-   alguien de equipo o nombrar un interino cambia el alcance de otras personas,
+   alguien de líder cambia el alcance de otras personas,
    y recalcular eso acá sería duplicar la regla que vive en el script.
    ------------------------------------------------------------------------- */
 

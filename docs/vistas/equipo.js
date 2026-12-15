@@ -12,12 +12,12 @@
 
 import {
   esc, gapHtml, avisosHtml, emptyState, sincronizarScrollables,
-  fmtNum, deHtml, interinoHtml, pasoTareaHtml, pasoPendiente,
+  fmtNum, deHtml, pasoTareaHtml, pasoPendiente,
 } from '../lib/ui.js';
 import {
   equipoExtendido, perfil, cargo, avisosEquipo,
   distribucionPorNivel, brechasPorHabilidad, matrizDeGrupo,
-  esInterino, ronda, pasoDelLider,
+  ronda, pasoDelLider,
 } from '../lib/almacen.js';
 import {
   graficaDistribucion, graficaBrechas, graficaMatriz, conectarGraficas,
@@ -212,7 +212,6 @@ function fila({ persona: p, pf, paso }, { abierta, primaria }) {
       <th scope="row" class="table__rowhead">
         <a href="#/persona/${esc(p.id)}">${esc(p.nombre)}</a>
         <span class="text-sm text-muted linea-aparte">${esc(cargo(p.cargo_id)?.nombre ?? '—')}</span>
-        ${esInterino(p) ? interinoHtml() : ''}
       </th>
       <td>
         <span class="tabla-tarea">

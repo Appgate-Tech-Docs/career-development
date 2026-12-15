@@ -578,8 +578,8 @@ const NUEVO = [
   ['calendar', 'Rondas', 'Se abre, se cierra y se empieza una ronda nueva sin perder la anterior.'],
   ['userCheck', 'El líder elige al par', 'Un par por persona. La administración también puede asignarlo o cambiarlo.'],
   ['upload', 'Importar Excel ya diligenciados', 'Se leen en el navegador, uno por uno. Los archivos no se suben ni se guardan.'],
-  ['user', 'Líder interino', 'Si un líder se va, otro cubre su equipo mientras llega el reemplazo.'],
-  ['clock', 'Auditoría', 'Cada cambio con quién, cuándo, antes, después y motivo. Personas, equipos, cargos y habilidades se ocultan sin borrar.'],
+  ['user', 'Líder de cada persona', 'Cada persona tiene su cargo, su área y su líder. Si un líder se va, se le asigna otro a sus personas.'],
+  ['clock', 'Auditoría', 'Cada cambio con quién, cuándo, antes, después y motivo. Personas, cargos y habilidades se ocultan sin borrar.'],
 ];
 
 const TAREAS_ADMIN = [
@@ -588,11 +588,11 @@ const TAREAS_ADMIN = [
   ['Importar Excel ya diligenciados', 'Administración › Importar Excel → elige uno o varios .xlsx. Se leen en este navegador, uno por uno: no se suben ni se guardan. Revisa la persona y el par de cada archivo. Si ya se conversaron, deja marcada «Dejarlas aprobadas». Elige «Cargar».', '#/admin/importar'],
   ['Asignar o cambiar un par', 'Lo normal es que lo elija el líder en el detalle de la persona. También puedes hacerlo en Administración › Pares y evaluaciones: elige a la persona y a quien la evalúa. «Solo quienes no tienen pares» muestra lo pendiente.', '#/admin/pares'],
   ['Reabrir una evaluación aprobada', 'Abre el detalle de la persona (desde Organización) → «Reabrir evaluación». Vuelve a ser ciega, la persona deja de ver sus notas y su líder puede cambiar niveles y notas. Queda en Auditoría.', '#/organizacion'],
-  ['Cubrir a un líder que se fue', 'Administración › Equipos → «Editar» el equipo → elige el líder interino. Al quitarlo, el acceso vuelve al titular.', '#/admin/equipos'],
+  ['Cubrir a un líder que se fue', 'Administración › Personas → filtra por ese líder → «Editar» cada persona y elige el nuevo líder. Para devolverlas, repite con el líder original.', '#/admin/personas'],
   ['Cerrar la ronda', 'Administración › Ronda y ajustes → «Cerrar la ronda». Antes te dice cuántas evaluaciones faltan.', '#/admin/ronda'],
   ['Empezar una ronda nueva', 'Administración › Ronda y ajustes → «Empezar una ronda nueva». Las evaluaciones anteriores quedan en el Excel.', '#/admin/ronda'],
   ['Cambiar un peso o un corte del modelo', 'Administración › Fórmulas → «Cambiar» en la fórmula. Recalcula al instante los resultados de todas las personas, también los de rondas cerradas. Pide motivo, queda en Auditoría y se deshace con «Volver al valor del V6».', '#/admin/formulas'],
-  ['Saber quién cambió algo', 'Administración › Auditoría, o «Historial» en la fila de una persona, equipo o cargo.', '#/admin/auditoria'],
+  ['Saber quién cambió algo', 'Administración › Auditoría, o «Historial» en la fila de una persona o cargo.', '#/admin/auditoria'],
 ];
 
 const COMPLEJIDAD = [

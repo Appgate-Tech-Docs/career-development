@@ -68,6 +68,7 @@ export function libroSimulado(tablas) {
         getRangeBetweenHeaderAndTotal: () => rango(t.valores),
         getRowCount: () => t.valores.length,
         addRows: (_i, valores) => { t.valores.push(...valores.map((f) => [...f])); },
+        addColumn: (_i, _v, nombre) => { t.columnas.push(nombre); t.valores.forEach((f) => f.push('')); },
         setName: () => {},
       };
     },
@@ -131,6 +132,7 @@ export function fuenteSobre(tablas) {
     },
     agregarFilas(nombre, valores) { tablas[nombre].valores.push(...valores.map((f) => [...f])); },
     actualizarCelda(nombre, fila, columna, valor) { tablas[nombre].valores[fila][columna] = valor; },
+    agregarColumna(nombre, columna) { tablas[nombre].columnas.push(columna); tablas[nombre].valores.forEach((f) => f.push('')); },
   };
 }
 

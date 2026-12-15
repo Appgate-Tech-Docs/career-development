@@ -255,30 +255,50 @@ test('las acciones de administración se niegan a quien no es admin', () => {
 
 /* -------------------------------------------- administración y auditoría */
 
-test('líder interino: la directora ve el equipo de Paula mientras está asignada', () => {
+test('sin equipos: cada persona tomó como líder al titular de su equipo, una sola vez', () => {
+  entrarComo('fabian.otero@example.com');
+  const P = tablas.Personas;
+  const col = (c) => P.columnas.indexOf(c);
+  const fila = (id) => P.valores.find((v) => v[0] === id);
+  assert.ok(col('lider_id') >= 0, 'la columna lider_id se crea sola');
+  assert.equal(fila('marcela-duarte')[col('lider_id')], 'rocio-tamayo');
+  assert.equal(fila('marcela-duarte')[col('equipo_id')], '', 'el equipo se borra para no migrar dos veces');
+  assert.equal(fila('gabriela-montoya')[col('lider_id')], '', 'quien no tenía equipo queda sin líder');
+});
+
+test('cambiar el líder de una persona: lo ve el nuevo, deja de verlo el anterior y queda auditado', () => {
   const admin = entrarComo('fabian.otero@example.com');
   const g = entrarComo('gabriela.montoya@example.com');
-  const antes = ids(r('inicio', {}, g).personas.filter((p) => p.relacion === 'reporte'));
-  assert.ok(!antes.includes('claudia-ferrer'));
+  const paula = entrarComo('paula.salgado@example.com');
+  const reportes = (t) => ids(r('inicio', {}, t).personas.filter((p) => p.relacion === 'reporte'));
+  assert.ok(reportes(paula).includes('claudia-ferrer') && !reportes(g).includes('claudia-ferrer'));
 
   const a = r('admin.actualizar', {
-    entidad: 'equipo', id: 'eq-paula-salgado', cambios: { lider_interino_id: 'gabriela-montoya' }, motivo: 'Paula de licencia',
+    entidad: 'persona', id: 'claudia-ferrer', cambios: { lider_id: 'gabriela-montoya' }, motivo: 'Paula de licencia',
   }, admin);
   assert.equal(a.cambios, 1);
-  const durante = ids(r('inicio', {}, g).personas.filter((p) => p.relacion === 'reporte'));
-  assert.ok(durante.includes('claudia-ferrer') && durante.includes('ximena-robledo'));
+  assert.ok(reportes(g).includes('claudia-ferrer') && !reportes(paula).includes('claudia-ferrer'));
 
-  r('admin.actualizar', { entidad: 'equipo', id: 'eq-paula-salgado', cambios: { lider_interino_id: '' } }, admin);
-  const despues = ids(r('inicio', {}, g).personas.filter((p) => p.relacion === 'reporte'));
-  assert.ok(!despues.includes('claudia-ferrer'));
+  const aud = r('admin.auditoria', { filtros: { liderId: 'paula-salgado' } }, admin);
+  const cambio = aud.filas.find((f) => f.accion === 'cambiar-lider' && f.entidad_id === 'claudia-ferrer');
+  assert.ok(cambio, 'el cambio aparece al filtrar por el líder anterior');
+  assert.equal(cambio.despues, 'gabriela-montoya');
+  assert.equal(cambio.detalle, 'Paula de licencia');
 
-  const aud = r('admin.auditoria', { filtros: { equipoId: 'eq-paula-salgado' } }, admin);
-  const acciones = aud.filas.map((f) => f.accion);
-  assert.ok(acciones.includes('asignar-interino') && acciones.includes('quitar-interino'));
-  const asignacion = aud.filas.find((f) => f.accion === 'asignar-interino');
-  assert.equal(asignacion.actor_nombre, 'Fabián Otero');
-  assert.equal(asignacion.detalle, 'Paula de licencia');
-  assert.equal(asignacion.despues, 'gabriela-montoya');
+  r('admin.actualizar', { entidad: 'persona', id: 'claudia-ferrer', cambios: { lider_id: 'paula-salgado' } }, admin);
+  assert.ok(reportes(paula).includes('claudia-ferrer'));
+});
+
+test('el líder no puede ser la misma persona ni alguien que depende de ella', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const mismo = r('admin.actualizar', { entidad: 'persona', id: 'paula-salgado', cambios: { lider_id: 'paula-salgado' } }, admin);
+  assert.equal(mismo.ok, false);
+  const ciclo = r('admin.actualizar', { entidad: 'persona', id: 'paula-salgado', cambios: { lider_id: 'claudia-ferrer' } }, admin);
+  assert.equal(ciclo.ok, false);
+  assert.equal(ciclo.error.codigo, 'datos');
+  assert.match(ciclo.error.mensaje, /depende de/);
+  const equipo = r('admin.crear', { entidad: 'equipo', valores: { nombre: 'Ya no existe' } }, admin);
+  assert.equal(equipo.ok, false, 'ya no se crean equipos');
 });
 
 test('ocultar a una persona la saca del tablero de su líder; renombrar queda auditado', () => {
@@ -311,11 +331,9 @@ test('validaciones: correo duplicado, líder miembro de su propio equipo, desact
   assert.equal(r('admin.actualizar', { entidad: 'persona', id: 'mateo-sanchez', cambios: { salario: 1 } }, admin).error.codigo, 'datos');
 });
 
-test('crear persona y equipo, mover a la persona: el nuevo líder la ve', () => {
+test('crear una persona con su líder: el líder la ve', () => {
   const admin = entrarComo('fabian.otero@example.com');
-  const eq = r('admin.crear', { entidad: 'equipo', valores: { nombre: 'QA Automatización', area: 'Engineering', lider_id: 'julian-arboleda' } }, admin);
-  assert.equal(eq.ok, true);
-  const p = r('admin.crear', { entidad: 'persona', valores: { nombre: 'Sofía Prueba', correo: 'sofia.prueba@example.com', cargo_id: 'qa-ic1', equipo_id: eq.id, area: 'Engineering' } }, admin);
+  const p = r('admin.crear', { entidad: 'persona', valores: { nombre: 'Sofía Prueba', correo: 'sofia.prueba@example.com', cargo_id: 'qa-ic1', lider_id: 'julian-arboleda', area: 'Engineering' } }, admin);
   assert.equal(p.ok, true);
   const julian = entrarComo('julian.arboleda@example.com');
   assert.ok(ids(r('inicio', {}, julian).personas.filter((x) => x.relacion === 'reporte')).includes(p.id));

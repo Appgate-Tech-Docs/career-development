@@ -85,7 +85,7 @@ const RECORRIDOS = {
     { sel: '#t-org-matriz', titulo: 'Matriz de la organización', texto: 'Cada nombre abre su detalle. Si una casilla tiene muchas personas, la lista completa está en «Ver como tabla».' },
   ],
   admin: [
-    { sel: '.subnav', titulo: 'Secciones de administración', texto: 'Personas, equipos, cargos, catálogo, pares, importar Excel, ronda y auditoría.' },
+    { sel: '.subnav', titulo: 'Secciones de administración', texto: 'Personas, cargos, catálogo, pares, importar Excel, ronda, fórmulas y auditoría.' },
     { sel: '.importar__zona', titulo: 'Importar Excel', texto: 'Elige uno o varios Excel ya diligenciados. Se leen en este navegador: los archivos no se suben ni se guardan.' },
     { sel: 'main .table-wrap, main .cargos, main .card', titulo: 'Cada cambio queda registrado', texto: 'Al guardar puedes escribir el motivo. Todo queda en Auditoría: quién, cuándo, antes y después.' },
     { sel: '#btn-ayuda', titulo: 'Del Excel al portal', texto: 'En Ayuda está el manual de administración: dónde quedó cada hoja del Excel.' },
