@@ -23,4 +23,4 @@ export const CORREO_AYUDA = 'hr.latam@appgate.com';
 /* Por dónde llega el código de ingreso: 'correo' o 'teams'. Cambia solo los
    textos de la pantalla de ingreso: quien envía es el flujo (paso 3.4 de
    guia/INSTALACION.md), así que se cambian los dos juntos. */
-export const CANAL_CODIGO = 'correo';
+export const CANAL_CODIGO = 'teams';
