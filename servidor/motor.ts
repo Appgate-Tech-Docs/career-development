@@ -869,7 +869,9 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
       inicio: texto(ctx.config('ronda_inicio', '')),
       cierre: texto(ctx.config('ronda_cierre', '')),
       abierta: verdadero(ctx.config('ronda_abierta', true)),
-      areas: calendarioAreas(ctx),
+      // En texto y no como lista: dentro de Excel la lista llegaba con las
+      // filas de Cargos en su lugar (16-12-2026). El portal la lee de aquí.
+      areas_json: JSON.stringify(calendarioAreas(ctx)),
     },
     modelo,
     catalogo,

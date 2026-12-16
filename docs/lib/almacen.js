@@ -190,11 +190,32 @@ export function rondaDe(personaId) {
   if (!r) return null;
   const p = persona(personaId);
   const area = p?.area || cargo(p?.cargo_id)?.area || '';
-  const a = (r.areas ?? []).find((x) => x.area === area);
+  const a = rondaAreas().find((x) => x.area === area);
   return a ? { ...r, ...a } : { ...r, area };
 }
 export const abiertaPara = (personaId) => Boolean(rondaDe(personaId)?.abierta);
-export const rondaAreas = () => ronda()?.areas ?? [];
+
+// Una fila del calendario sirve solo si tiene la forma esperada. Dentro de
+// Excel el script llegó a mandar filas de Cargos en este lugar (16-12-2026):
+// sin abierta, el portal creía cerradas todas las áreas.
+const filaCalendario = (x) => x && typeof x === 'object' && typeof x.area === 'string' && x.area
+  && typeof x.abierta === 'boolean' && !('__i' in x) && !('id' in x);
+
+/** Cada área conocida con su ronda efectiva; la que el servidor no describe toma la general. */
+export function rondaAreas() {
+  const r = ronda();
+  if (!r) return [];
+  let crudas = r.areas;
+  if (typeof r.areas_json === 'string') { try { crudas = JSON.parse(r.areas_json); } catch { crudas = []; } }
+  const validas = (Array.isArray(crudas) ? crudas : []).filter(filaCalendario);
+  const porArea = new Map(validas.map((x) => [x.area, x]));
+  const nombres = new Set(validas.map((x) => x.area));
+  for (const p of personas()) { const a = p.area || cargo(p.cargo_id)?.area; if (a) nombres.add(a); }
+  for (const c of cargos()) if (c.area) nombres.add(c.area);
+  return [...nombres].sort((x, y) => x.localeCompare(y, 'es')).map((a) => porArea.get(a) ?? {
+    area: a, inicio: r.inicio ?? '', cierre: r.cierre ?? '', abierta: Boolean(r.abierta), propia: false, estado: '',
+  });
+}
 export const catalogo = () => datos?.catalogo ?? [];
 export const skill = (id) => idx.skill.get(id) ?? null;
 export const cargo = (id) => idx.cargo.get(id) ?? null;
