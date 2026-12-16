@@ -869,9 +869,15 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
       inicio: texto(ctx.config('ronda_inicio', '')),
       cierre: texto(ctx.config('ronda_cierre', '')),
       abierta: verdadero(ctx.config('ronda_abierta', true)),
-      // En texto y no como lista: dentro de Excel la lista llegaba con las
-      // filas de Cargos en su lugar (16-12-2026). El portal la lee de aquí.
-      areas_json: JSON.stringify(calendarioAreas(ctx)),
+      // Solo las áreas con calendario propio; el portal completa el resto con
+      // la ronda general. Armado en línea, como areas_con_cargos: dentro de
+      // Excel, calendarioAreas() devolvía las filas de Cargos (16-12-2026).
+      calendario: ctx.filas('RondaAreas')
+        .filter((x) => texto(x.ronda_id) === ronda && texto(x.area) !== '')
+        .map((x) => ({
+          area: texto(x.area), inicio: texto(x.inicio), cierre: texto(x.cierre),
+          estado: texto(x.abierta) === '' ? '' : verdadero(x.abierta) ? 'abierta' : 'cerrada',
+        })),
     },
     modelo,
     catalogo,
@@ -887,6 +893,13 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   // Sugerencias de la IA: las genera n8n por su cuenta y quedan en el libro.
   // Solo las ve quien arma el plan (el líder de la persona) y la
   // administración. La persona no, ni con la evaluación aprobada.
+  // Diagnóstico temporal (16-12-2026): qué código ejecuta Excel para el calendario.
+  if (admin) {
+    let prueba = '';
+    try { prueba = JSON.stringify(calendarioAreas(ctx).slice(0, 2)); } catch (e) { prueba = `error: ${String(e)}`; }
+    respuesta.diag_calendario = { fuente: String(calendarioAreas).slice(0, 900), prueba, rda: JSON.stringify(rondaDeArea(ctx, 'Support')) };
+  }
+
   if (misReportes.length || admin) {
     respuesta.ia_activa = iaActiva(ctx);
     respuesta.sugerencias_ia = ctx.filas('SugerenciasIA')

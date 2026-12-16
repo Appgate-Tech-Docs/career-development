@@ -397,24 +397,23 @@ test('ronda por área: cerrar un área bloquea solo a sus personas, y «como la 
   const d0 = r('inicio', {}, admin);
   const marcela = d0.personas.find((p) => p.id === 'marcela-duarte');
   const area = marcela.area;
-  assert.ok(JSON.parse(d0.ronda.areas_json).some((a) => a.area === area && a.abierta && !a.propia));
+  assert.ok(!d0.ronda.calendario.some((a) => a.area === area));
 
   const c = r('admin.rondaArea', { area, inicio: '2027-02-01', cierre: '2027-01-01', estado: 'cerrada' }, admin);
   assert.equal(c.ok, false, 'el cierre antes del inicio no vale');
   assert.equal(r('admin.rondaArea', { area, inicio: '2027-01-10', cierre: '2027-02-28', estado: 'cerrada', motivo: 'Cierre adelantado' }, admin).ok, true);
-  const a = JSON.parse(r('inicio', {}, admin).ronda.areas_json).find((x) => x.area === area);
-  assert.deepEqual([a.inicio, a.cierre, a.abierta, a.propia, a.estado], ['2027-01-10', '2027-02-28', false, true, 'cerrada']);
+  const a = r('inicio', {}, admin).ronda.calendario.find((x) => x.area === area);
+  assert.deepEqual([a.inicio, a.cierre, a.estado], ['2027-01-10', '2027-02-28', 'cerrada']);
 
   const t = entrarComo('rocio.tamayo@example.com');
   const [sid] = skillsDe(r('inicio', {}, t), 'marcela-duarte');
   assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 3 } }, t).error.codigo, 'ronda');
   // Otra área sigue abierta.
-  const otra = JSON.parse(r('inicio', {}, admin).ronda.areas_json).find((x) => x.area !== area);
-  assert.equal(otra.abierta, true);
+  assert.equal(r('inicio', {}, admin).ronda.calendario.length, 1, 'las otras áreas siguen como la ronda');
 
   assert.equal(r('admin.rondaArea', { area, inicio: '', cierre: '', estado: '' }, admin).ok, true);
-  const b = JSON.parse(r('inicio', {}, admin).ronda.areas_json).find((x) => x.area === area);
-  assert.deepEqual([b.abierta, b.propia], [true, false]);
+  const b = r('inicio', {}, admin).ronda.calendario.find((x) => x.area === area);
+  assert.deepEqual([b.inicio, b.cierre, b.estado], ['', '', '']);
   const aud = r('admin.auditoria', { filtros: { accion: 'ronda-area' } }, admin);
   assert.ok(aud.filas.some((f) => f.detalle === 'Cierre adelantado'));
 });

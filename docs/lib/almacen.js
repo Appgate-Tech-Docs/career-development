@@ -205,9 +205,18 @@ const filaCalendario = (x) => x && typeof x === 'object' && typeof x.area === 's
 export function rondaAreas() {
   const r = ronda();
   if (!r) return [];
-  let crudas = r.areas;
-  if (typeof r.areas_json === 'string') { try { crudas = JSON.parse(r.areas_json); } catch { crudas = []; } }
-  const validas = (Array.isArray(crudas) ? crudas : []).filter(filaCalendario);
+  // `calendario`: solo las áreas con algo propio (estado vacío = como la ronda).
+  const propias = (Array.isArray(r.calendario) ? r.calendario : [])
+    .filter((x) => x && typeof x.area === 'string' && x.area && !('__i' in x))
+    .map((x) => {
+      const estado = x.estado === 'abierta' || x.estado === 'cerrada' ? x.estado : '';
+      return {
+        area: x.area, inicio: x.inicio || r.inicio || '', cierre: x.cierre || r.cierre || '',
+        abierta: estado ? estado === 'abierta' : Boolean(r.abierta),
+        propia: Boolean(x.inicio || x.cierre || estado), estado,
+      };
+    });
+  const validas = [...propias, ...(Array.isArray(r.areas) ? r.areas : []).filter(filaCalendario)];
   const porArea = new Map(validas.map((x) => [x.area, x]));
   const nombres = new Set(validas.map((x) => x.area));
   for (const p of personas()) { const a = p.area || cargo(p.cargo_id)?.area; if (a) nombres.add(a); }
