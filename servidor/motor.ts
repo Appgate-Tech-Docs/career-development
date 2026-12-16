@@ -857,22 +857,30 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   if (misPares.size) roles.push('par');
   if (admin) roles.push('admin');
 
-  // Antes del objeto y no dentro: Excel vuelve asíncrona esta función por su
-  // cuenta, y una llamada escrita dentro del objeto de respuesta llegaba con
-  // el valor de otra (16-12-2026: primero las filas de Cargos, después []).
+  // Cada valor se calcula antes, en su propia línea, y el objeto de respuesta
+  // solo junta nombres. Excel vuelve asíncrona esta función por su cuenta, y
+  // una llamada escrita dentro del objeto llegaba con el valor de otra
+  // (16-12-2026: el calendario traía filas de Cargos, y después «abierta»
+  // llegó en false con la ronda abierta). No escribir llamadas ahí adentro.
+  const evaluaComoPar = Array.from(misPares);
+  const rondaNombre = texto(ctx.config('ronda_nombre', ronda));
+  const rondaInicio = fechaIso(ctx.config('ronda_inicio', ''));
+  const rondaCierre = fechaIso(ctx.config('ronda_cierre', ''));
+  const rondaAbierta = verdadero(ctx.config('ronda_abierta', true));
   const calendarioPropio = calendarioDeRonda(ctx);
+  const areasConCargos = Array.from(new Set(ctx.filas('Cargos').filter((c) => !verdadero(c.oculto)).map((c) => texto(c.area))));
   const respuesta: Respuesta = {
     ok: true,
     usuario: {
       id: u.id, nombre: u.nombre, roles,
-      evalua_como_par: Array.from(misPares),
+      evalua_como_par: evaluaComoPar,
     },
     ronda: {
       id: ronda,
-      nombre: texto(ctx.config('ronda_nombre', ronda)),
-      inicio: texto(ctx.config('ronda_inicio', '')),
-      cierre: texto(ctx.config('ronda_cierre', '')),
-      abierta: verdadero(ctx.config('ronda_abierta', true)),
+      nombre: rondaNombre,
+      inicio: rondaInicio,
+      cierre: rondaCierre,
+      abierta: rondaAbierta,
       calendario: calendarioPropio,
     },
     modelo,
@@ -883,7 +891,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
     nivelacion: { columnas: ['persona_id', 'skill_id', 'nivel'], filas: nivelacion },
     progreso,
     prioridades,
-    areas_con_cargos: Array.from(new Set(ctx.filas('Cargos').filter((c) => !verdadero(c.oculto)).map((c) => texto(c.area)))),
+    areas_con_cargos: areasConCargos,
   };
 
   // Sugerencias de la IA: las genera n8n por su cuenta y quedan en el libro.
@@ -1006,8 +1014,7 @@ function areaDe(ctx: Contexto, p: Fila): string {
 }
 
 function filaRondaArea(ctx: Contexto, area: string): Fila | null {
-  let filas: Fila[];
-  try { filas = ctx.filas('RondaAreas'); } catch (e) { return null; }
+  const filas = ctx.filas('RondaAreas');
   const ronda = rondaActiva(ctx);
   return filas.find((x) => texto(x.area) === area && texto(x.ronda_id) === ronda) ?? null;
 }
@@ -1035,8 +1042,7 @@ function rondaAbiertaPara(ctx: Contexto, personaId: string): boolean {
 /** Las áreas con fechas o estado propios en la ronda actual. El portal completa las demás con la general. */
 function calendarioDeRonda(ctx: Contexto): { area: string; inicio: string; cierre: string; estado: string }[] {
   const ronda = rondaActiva(ctx);
-  let filas: Fila[] = [];
-  try { filas = ctx.filas('RondaAreas'); } catch (e) { filas = []; }
+  const filas = ctx.filas('RondaAreas');
   const salida: { area: string; inicio: string; cierre: string; estado: string }[] = [];
   for (let i = 0; i < filas.length; i += 1) {
     const x = filas[i];
