@@ -24,6 +24,8 @@ declare namespace ExcelScript {
   }
   interface Worksheet {
     getRangeByIndexes(startRow: number, startColumn: number, rowCount: number, columnCount: number): Range;
+    /** Borra la hoja. Lo usa limpiar-pruebas.ts. */
+    delete(): void;
   }
   interface Workbook {
     getTable(key: string): Table | undefined;

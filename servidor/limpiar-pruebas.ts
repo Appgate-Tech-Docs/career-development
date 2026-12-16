@@ -11,7 +11,8 @@
    Qué hace en modo 'borrar' (acordado el 16-12-2026):
    - Personas: se quedan solo los administradores activos, sin líder ni equipo.
      Si su cargo no es del modelo V6, queda sin cargo.
-   - Vacía: Equipos, Pares, Nivelacion, Evaluaciones, Cierres, Prioridades,
+   - Borra la hoja Equipos (el portal ya no la usa).
+   - Vacía: Pares, Nivelacion, Evaluaciones, Cierres, Prioridades,
      SugerenciasIA, RondaAreas, Codigos y Sesiones. Todos tienen que volver
      a entrar al portal.
    - Catálogo: borra los cargos y las habilidades que no son del modelo V6
@@ -27,7 +28,7 @@
 const MODO: string = 'revisar';   // 'revisar' o 'borrar'
 
 const VACIAR: string[] = [
-  'Equipos', 'Pares', 'Nivelacion', 'Evaluaciones', 'Cierres', 'Prioridades',
+  'Pares', 'Nivelacion', 'Evaluaciones', 'Cierres', 'Prioridades',
   'SugerenciasIA', 'RondaAreas', 'Codigos', 'Sesiones',
 ];
 
@@ -576,6 +577,12 @@ const V6_NIVELES: string[] = [
 function main(workbook: ExcelScript.Workbook): string {
   const borrar = MODO === 'borrar';
   const salida: string[] = [];
+  // Lo que hay que cambiar se anota primero y se aplica al final, todo escrito
+  // aquí en `main`: Office Scripts solo espera las llamadas a Excel que ve
+  // directamente en `main` (la misma regla que CDP-Motor). Desde otra función,
+  // los borrados se perdían.
+  const borrados: Borrado[] = [];
+  const celdas: Celda[] = [];
   salida.push(borrar ? 'MODO BORRAR: se aplican los cambios.' : 'MODO REVISAR: no se cambia nada.');
 
   const cargosV6 = indice(V6_CARGOS);
@@ -618,12 +625,12 @@ function main(workbook: ExcelScript.Workbook): string {
     if (borrar) {
       for (let k = 0; k < ajustar.length; k += 1) {
         const i = ajustar[k];
-        ponerCelda(workbook, personas, i, 'lider_id', '');
-        ponerCelda(workbook, personas, i, 'equipo_id', '');
-        ponerCelda(workbook, personas, i, 'activo', true);
-        if (cCargo >= 0 && !cargosV6[String(personas.filas[i][cCargo])]) ponerCelda(workbook, personas, i, 'cargo_id', '');
+        anotarCelda(celdas, personas, i, 'lider_id', '');
+        anotarCelda(celdas, personas, i, 'equipo_id', '');
+        anotarCelda(celdas, personas, i, 'activo', true);
+        if (cCargo >= 0 && !cargosV6[String(personas.filas[i][cCargo])]) anotarCelda(celdas, personas, i, 'cargo_id', '');
       }
-      borrarIndices(workbook, 'Personas', borrarFilas);
+      borrados.push(nuevoBorrado('Personas', borrarFilas));
     }
   }
 
@@ -632,7 +639,7 @@ function main(workbook: ExcelScript.Workbook): string {
     const datos = leer(workbook, VACIAR[t]);
     if (!datos) { salida.push(VACIAR[t] + ': no existe (nada que hacer).'); continue; }
     salida.push(VACIAR[t] + ': se borran ' + datos.filas.length + ' filas.');
-    if (borrar && datos.filas.length) borrarIndices(workbook, VACIAR[t], rango(datos.filas.length));
+    if (datos.filas.length) borrados.push(nuevoBorrado(VACIAR[t], rango(datos.filas.length)));
   }
 
   /* ---- Catálogo: cargos y habilidades fuera del V6 ---- */
@@ -651,7 +658,7 @@ function main(workbook: ExcelScript.Workbook): string {
       salida.push('  Cargo fuera del V6: ' + String(cargos.filas[i][cNombre]) + ' (área ' + String(cargos.filas[i][cArea]) + ')');
     }
     salida.push('Cargos: se borran ' + filas.length + ' que no son del modelo V6.');
-    if (borrar) borrarIndices(workbook, 'Cargos', filas);
+    borrados.push(nuevoBorrado('Cargos', filas));
   }
 
   const habilidades = leer(workbook, 'Habilidades');
@@ -672,7 +679,7 @@ function main(workbook: ExcelScript.Workbook): string {
     const areas = Object.keys(porArea);
     for (let a = 0; a < areas.length; a += 1) salida.push('  Habilidades fuera del V6 en ' + areas[a] + ': ' + porArea[areas[a]]);
     salida.push('Habilidades: se borran ' + filas.length + ' que no son del modelo V6.');
-    if (borrar) borrarIndices(workbook, 'Habilidades', filas);
+    borrados.push(nuevoBorrado('Habilidades', filas));
   }
 
   const niveles = leer(workbook, 'CargoHabilidades');
@@ -699,7 +706,26 @@ function main(workbook: ExcelScript.Workbook): string {
     for (let k = 0; k < paresV6.length; k += 1) if (!vistos[paresV6[k]]) faltan += 1;
     salida.push('Niveles esperados: se borran ' + filas.length + ' de cargos o habilidades fuera del V6.');
     salida.push('  En cargos del V6 (no se tocan): ' + distintos + ' con otro nivel, ' + agregados + ' agregados y ' + faltan + ' quitados respecto al V6.');
-    if (borrar) borrarIndices(workbook, 'CargoHabilidades', filas);
+    borrados.push(nuevoBorrado('CargoHabilidades', filas));
+  }
+
+  /* ---- Equipos: ya no se usan; la hoja se borra entera ---- */
+  const hojaEquipos = workbook.getWorksheet('Equipos');
+  salida.push(hojaEquipos ? 'Equipos: se borra la hoja (el portal ya no usa equipos).' : 'Equipos: la hoja ya no existe.');
+
+  /* ---- Aplicar: celdas primero, después los borrados de abajo hacia arriba ---- */
+  if (borrar) {
+    for (let k = 0; k < celdas.length; k += 1) {
+      const tabla = workbook.getTable(celdas[k].tabla);
+      if (tabla) tabla.getRangeBetweenHeaderAndTotal().getCell(celdas[k].fila, celdas[k].columna).setValue(celdas[k].valor);
+    }
+    for (let b = 0; b < borrados.length; b += 1) {
+      const tabla = workbook.getTable(borrados[b].tabla);
+      if (!tabla) continue;
+      const bloques = bloquesDeAbajoArriba(borrados[b].indices);
+      for (let k = 0; k < bloques.length; k += 1) tabla.deleteRowsAt(bloques[k][0], bloques[k][1]);
+    }
+    if (hojaEquipos) hojaEquipos.delete();
   }
 
   /* ---- Auditoría: una fila que marca la limpieza ---- */
@@ -737,29 +763,33 @@ function leer(workbook: ExcelScript.Workbook, nombre: string): Datos | null {
   return datos;
 }
 
-/**
- * Borra filas por índice, de abajo hacia arriba y en bloques seguidos.
- * La tabla se busca por nombre aquí mismo: Office Scripts no deja pasar ni
- * guardar objetos de Excel (tablas, rangos) entre funciones u objetos.
- */
-function borrarIndices(workbook: ExcelScript.Workbook, nombre: string, indices: number[]): void {
-  const tabla = workbook.getTable(nombre);
-  if (!tabla) return;
+interface Borrado { tabla: string; indices: number[]; }
+interface Celda { tabla: string; fila: number; columna: number; valor: string | boolean; }
+
+function nuevoBorrado(tabla: string, indices: number[]): Borrado {
+  const b: Borrado = { tabla: tabla, indices: indices };
+  return b;
+}
+
+function anotarCelda(celdas: Celda[], datos: Datos, fila: number, columna: string, valor: string | boolean): void {
+  const c = datos.columnas.indexOf(columna);
+  if (c < 0) return;
+  const celda: Celda = { tabla: datos.nombre, fila: fila, columna: c, valor: valor };
+  celdas.push(celda);
+}
+
+/** [inicio, cantidad] de cada bloque de filas seguidas, del último al primero. */
+function bloquesDeAbajoArriba(indices: number[]): number[][] {
   const orden = indices.slice().sort((a, b) => a - b);
+  const bloques: number[][] = [];
   let fin = orden.length - 1;
   while (fin >= 0) {
     let ini = fin;
     while (ini > 0 && orden[ini - 1] === orden[ini] - 1) ini -= 1;
-    tabla.deleteRowsAt(orden[ini], orden[fin] - orden[ini] + 1);
+    bloques.push([orden[ini], orden[fin] - orden[ini] + 1]);
     fin = ini - 1;
   }
-}
-
-function ponerCelda(workbook: ExcelScript.Workbook, datos: Datos, fila: number, columna: string, valor: string | boolean): void {
-  const c = datos.columnas.indexOf(columna);
-  const tabla = workbook.getTable(datos.nombre);
-  if (c < 0 || !tabla) return;
-  tabla.getRangeBetweenHeaderAndTotal().getCell(fila, c).setValue(valor);
+  return bloques;
 }
 
 function rango(n: number): number[] {
