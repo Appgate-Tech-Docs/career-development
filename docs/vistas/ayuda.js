@@ -54,7 +54,7 @@ const TAREAS = [
         : 'Abre tu correo: te llega un código de 6 números. Escríbelo y elige <b>Entrar</b>.',
       'Tu sesión dura 8 horas. Si vence, pides otro código y sigues donde estabas.',
     ],
-    img: 'entrar', marca: [33, 34, 33, 26], alt: 'Pantalla de ingreso. Marcados: el campo del código y el botón Entrar.',
+    img: 'entrar', marca: [32, 34, 34, 28], alt: 'Pantalla de ingreso. Marcados: el campo del código y el botón Entrar.',
     aviso: { texto: `El código vale 10 minutos. Si no llega: ${DONDE_BUSCAR.charAt(0).toLowerCase()}${DONDE_BUSCAR.slice(1)}`, peligro: true },
     pregunta: {
       texto: 'El código no llegó. ¿Qué haces primero?',
@@ -74,7 +74,7 @@ const TAREAS = [
       'Si tu nota es menor a 3, escribe un comentario: es obligatorio. Elige <b>Siguiente</b>; se guarda solo.',
       'Al final revisas todo junto y eliges <b>Enviar</b>. Puedes cambiarla hasta que tu líder apruebe la evaluación.',
     ],
-    img: 'autoevaluacion', marca: [24, 68, 51, 18], alt: 'Autoevaluación, una habilidad a la vez. Marcada: la nota de 1 a 5, con su barra y su casilla.',
+    img: 'autoevaluacion', marca: [22, 64, 54, 20], alt: 'Autoevaluación, una habilidad a la vez. Marcada: la nota de 1 a 5, con su barra y su casilla.',
     aviso: { texto: 'Lo que no enviaste se guarda solo en este computador y este navegador. No uses «Salir» a la mitad: borra lo no enviado.', peligro: true },
     pregunta: {
       texto: 'Te pones 2,5 en una habilidad. ¿Qué te pide la herramienta?',
@@ -93,7 +93,7 @@ const TAREAS = [
       'En <b>Brechas</b> están las habilidades por debajo de lo que tu cargo espera.',
       'Cuando tu líder aprueba la evaluación aparecen tu <b>Desempeño</b> (de 1 a 5) y las notas que te pusieron tú, tu líder y tu par.',
     ],
-    img: 'mi-desarrollo', marca: [1, 46, 97, 25], alt: 'Mi desarrollo. Marcados: Nivel frente al cargo, con el puntaje, el nivel y cuántas habilidades están en el nivel esperado, y Desempeño.',
+    img: 'mi-desarrollo', marca: [1, 14, 97, 69], alt: 'Mi desarrollo. Marcados: Nivel frente al cargo, con el nivel, la barra y la tabla de rangos y cuántas habilidades están en el nivel esperado, y Desempeño.',
     aviso: { texto: 'Son dos resultados distintos. El nivel dice dónde estás frente a tu cargo. El desempeño dice cómo estás aplicando lo que sabes.' },
     pregunta: {
       texto: 'Ya enviaste tu autoevaluación, pero en Mi desarrollo no ves ninguna nota. ¿Por qué?',
@@ -112,7 +112,7 @@ const TAREAS = [
       'Cada prioridad tiene tres acciones: <b>70 % experiencia</b>, <b>20 % mentoría</b> y <b>10 % formación</b>, con cursos de LinkedIn Learning.',
       'Cambia el estado de cada acción cuando avances: <b>Sin empezar</b>, <b>En curso</b> o <b>Completado</b>.',
     ],
-    img: 'plan-colaborador', marca: [3, 84, 93, 10], alt: 'Mi plan de desarrollo: una prioridad con sus acciones 70, 20 y 10. Marcado: el estado de cada acción.',
+    img: 'plan-colaborador', marca: [3, 84, 93, 11], alt: 'Mi plan de desarrollo: una prioridad con sus acciones 70, 20 y 10. Marcado: el estado de cada acción.',
     aviso: { texto: 'Tu plan aparece cuando tu líder aprueba tu evaluación. Solo tu líder puede cancelar una acción.' },
     pregunta: {
       texto: 'Una acción de tu plan ya no tiene sentido. ¿Qué haces?',
@@ -130,7 +130,7 @@ const TAREAS = [
       'Funciona igual que tu autoevaluación: una habilidad a la vez, con una nota de 1 a 5. Con nota menor a 3, el comentario es obligatorio.',
       'Tus comentarios solo los lee su líder. La persona ve tus notas cuando su líder aprueba, sin tus comentarios y sin tu nombre.',
     ],
-    img: 'par', marca: [1, 79, 97, 20], alt: 'Inicio. Marcado: el bloque Te pidieron evaluar como par, con el botón Evaluar.',
+    img: 'par', marca: [1, 76, 97, 23], alt: 'Inicio. Marcado: el bloque Te pidieron evaluar como par, con el botón Evaluar.',
     aviso: { texto: 'Califica solo lo que has visto. El 1 es la nota más baja: no hay 0.' },
     pregunta: {
       texto: 'No has visto a tu compañero usar una habilidad. ¿Qué haces?',
@@ -149,7 +149,7 @@ const TAREAS = [
       'Elige el nivel que mejor cuenta lo que la persona hace hoy. Puedes hacerlo con ella al lado, o hacerlo tú y mostrárselo después.',
       'Al final revisas y eliges <b>Guardar los niveles</b>. La persona los ve desde ese momento.',
     ],
-    img: 'nivelar', marca: [24, 42, 51, 57], alt: 'Niveles de una persona, una habilidad a la vez. Marcados: los cuatro niveles con su descripción; el que pide el cargo tiene etiqueta.',
+    img: 'nivelar', marca: [22, 34, 54, 57], alt: 'Niveles de una persona, una habilidad a la vez. Marcados: los cuatro niveles con su descripción; el que pide el cargo tiene etiqueta.',
     aviso: { texto: 'Solo tú asignas los niveles: el par no participa. Puedes revisarlos mientras la evaluación no esté aprobada.' },
     pregunta: {
       texto: '¿Cómo eliges el nivel de una habilidad?',
@@ -168,7 +168,7 @@ const TAREAS = [
       'En el paso <b>3. Notas de 1 a 5</b>, elige <b>Calificar</b>. Pones una nota por habilidad, con el nivel que asignaste como referencia.',
       'Con nota menor a 3, el comentario es obligatorio. Mientras tanto solo ves cuántas notas lleva cada uno, no cuáles.',
     ],
-    img: 'calificar', marca: [1, 59, 97, 34], alt: 'Detalle de una persona, Evaluación de esta ronda. Marcados: el paso 2, Par, y el paso 3, Notas de 1 a 5, con el botón Calificar.',
+    img: 'calificar', marca: [1, 53, 97, 37], alt: 'Detalle de una persona, Evaluación de esta ronda. Marcados: el paso 2, Par, y el paso 3, Notas de 1 a 5, con el botón Calificar.',
     aviso: { texto: 'Si cambias el par, lo que el par anterior ya calificó deja de contar.', peligro: true },
     pregunta: {
       texto: 'Ya enviaste tus notas. ¿Puedes ver las del par?',
@@ -187,7 +187,7 @@ const TAREAS = [
       'Las diferencias grandes entre tu nota y la de la persona son el mejor punto de partida para conversar.',
       'Elige <b>Aprobar evaluación</b>. La persona ve sus notas y las de su líder y su par, sin los comentarios.',
     ],
-    img: 'aprobar', marca: [1, 61, 97, 11], alt: 'Detalle de una persona lista para aprobar. Marcado: el paso 4, Revisar y aprobar, con el botón Aprobar evaluación.',
+    img: 'aprobar', marca: [1, 77, 97, 14], alt: 'Detalle de una persona lista para aprobar. Marcado: el paso 4, Revisar y aprobar, con el botón Aprobar evaluación.',
     aviso: { texto: 'Una evaluación aprobada ya no se puede cambiar. Si hay que corregirla, la administración la reabre.', peligro: true },
     pregunta: {
       texto: '¿Qué ve la persona cuando apruebas su evaluación?',
@@ -206,7 +206,7 @@ const TAREAS = [
       'En <b>Persona por persona</b>, primero aparece quien más lejos está de su nivel. La columna <b>Evaluación</b> dice en qué paso va y qué te toca.',
       'La <b>Matriz de talento</b> cruza el desempeño en funciones con el de soft y hard skills. El nombre de cada persona abre su detalle.',
     ],
-    img: 'equipo', marca: [1, 54, 97, 45], alt: 'Mi equipo. Marcada: la tabla con cada persona, su nivel, sus brechas y el paso de su evaluación.',
+    img: 'equipo', marca: [1, 58, 97, 42], alt: 'Mi equipo. Marcada: la tabla con cada persona, su nivel, sus brechas y el paso de su evaluación.',
     aviso: { texto: 'Si ves avisos arriba de la tabla, ábrelos antes de sacar conclusiones: dicen qué números todavía son parciales.' },
     pregunta: {
       texto: '¿Quién aparece primero en la lista?',
@@ -226,7 +226,7 @@ const TAREAS = [
       'Al agregar una prioridad, la IA prepara su propia sugerencia y unos temas de cursos. Tarda unos minutos y aparece sola en la tarjeta; mientras tanto ves una sugerencia básica y puedes guardar sin esperar. Al aprobar una evaluación, las brechas más grandes ya quedan pedidas.',
       'Elige <b>Guardar prioridad</b>. La persona ve su plan cuando apruebas la evaluación, sin las sugerencias.',
     ],
-    img: 'plan-lider', marca: [3, 59, 93, 40], alt: 'Plan de una persona. Marcadas: las acciones 70 % y 20 %, con la sugerencia y la propuesta, y los cursos del 10 %.',
+    img: 'plan-lider', marca: [3, 30, 93, 70], alt: 'Plan de una persona. Marcadas: las acciones 70 % y 20 %, con la sugerencia y la propuesta, y los cursos del 10 %.',
     aviso: { texto: 'Escríbelo con la persona, no para ella: un plan acordado se cumple más. Si cancelas las tres acciones de una prioridad, se libera su cupo.' },
     pregunta: {
       texto: '¿Qué escribes en la propuesta?',

@@ -189,7 +189,7 @@ function bloquePersonas(perfiles) {
             </tr>
           </thead>
           <tbody>
-            ${ordenado.map((x) => fila(x, { abierta, primaria: x === primera })).join('')}
+            ${ordenado.map((x) => fila(x, { abierta: x.abierta, primaria: x === primera })).join('')}
           </tbody>
         </table>
       </div>

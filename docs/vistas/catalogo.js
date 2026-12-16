@@ -73,7 +73,7 @@ export function vistaCatalogo({ sesion }) {
         <div class="field field--sin-margen">
           <label class="field__label" for="f-dep">Área</label>
           <select class="select" id="f-dep">
-            <option value="">Todos</option>
+            <option value="">Todas</option>
             ${departamentos.map((d) => `<option value="${esc(d)}" ${filtro.departamento === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
           </select>
         </div>
