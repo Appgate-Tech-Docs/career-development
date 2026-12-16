@@ -22,7 +22,7 @@ import {
   personas, persona, cargos, cargo, skill, importarExcel, recargar,
 } from '../lib/almacen.js';
 import { normalizar } from '../lib/modelo.js';
-import { subnavAdmin } from './admin.js';
+import { cabeceraImportar } from './importar-datos.js';
 
 const SHEETJS = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 // Huella del archivo exacto: si el CDN sirviera otra cosa, el navegador no lo ejecuta.
@@ -62,7 +62,7 @@ let pintarVigente = () => {};
 let quitarGlobales = null;
 
 let cargando = null;
-function cargarSheetJS() {
+export function cargarSheetJS() {
   if (window.XLSX) return Promise.resolve(window.XLSX);
   if (cargando) return cargando;
   cargando = new Promise((resolve, reject) => {
@@ -96,12 +96,8 @@ export function vistaImportar() {
 
   return {
     html: `
-      ${subnavAdmin('#/admin/importar')}
-      <div class="page-header">
-        <h1 class="page-header__title">Importar evaluaciones desde Excel</h1>
-        <p class="page-header__lede">Carga los Excel del modelo ya llenos, uno por persona.
-          Se leen en este navegador: los archivos no se suben ni se guardan, solo los datos que revises aquí.</p>
-      </div>
+      ${cabeceraImportar('evaluaciones')}
+      <p class="section__note">Los Excel del modelo ya llenos, uno por persona: niveles, notas, comentarios y plan.</p>
 
       <section class="section" aria-labelledby="t-elegir">
         <div class="section__head"><h2 class="section__title" id="t-elegir">1. Elige los archivos</h2></div>

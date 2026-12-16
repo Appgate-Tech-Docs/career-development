@@ -1030,6 +1030,12 @@ export const reabrirEvaluacion = (personaId, motivo) => admin('admin.reabrirEval
 /** Un Excel ya leído en el navegador. No recarga: la pantalla recarga una vez al final del lote. */
 export const importarExcel = (datos) => llamar('admin.importar', datos);
 
+/** Personas desde Excel: [{nombre, correo, cargo, area, lider}]. Todo o nada. */
+export const importarPersonas = (filas, motivo = '') => admin('admin.importarPersonas', { filas, motivo });
+
+/** Catálogo de un área: {area, habilidades, cargos}. Todo o nada. */
+export const importarCatalogo = (datos, motivo = '') => admin('admin.importarCatalogo', { ...datos, motivo });
+
 /** Consulta de la auditoría. No recarga: solo lee. */
 export const auditoria = (filtros = {}, pagina = 0, tamano = 100) =>
   llamar('admin.auditoria', { filtros, pagina, tamano });

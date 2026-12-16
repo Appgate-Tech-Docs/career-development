@@ -388,7 +388,7 @@ function ejecutar(fuente: Fuente, cuerpo: string, entropia: string, ahora: numbe
 const CON_INICIO = [
   'verificarCodigo', 'guardarEvaluacion', 'elegirPar', 'aprobarEvaluacion',
   'admin.actualizar', 'admin.modelo', 'admin.crear', 'admin.cargoHabilidad', 'admin.par',
-  'admin.administrador', 'admin.anularEvaluacion', 'admin.reabrirEvaluacion', 'admin.rondaArea',
+  'admin.administrador', 'admin.anularEvaluacion', 'admin.reabrirEvaluacion', 'admin.rondaArea', 'admin.importarPersonas', 'admin.importarCatalogo',
 ];
 
 function despachar(ctx: Contexto, p: Peticion): Salida {
@@ -442,6 +442,8 @@ function despacharAccion(ctx: Contexto, p: Peticion): Salida {
       case 'admin.actualizar': return sinCorreo(adminActualizar(ctx, u, d));
       case 'admin.modelo': return sinCorreo(adminModelo(ctx, u, d));
       case 'admin.rondaArea': return sinCorreo(adminRondaArea(ctx, u, d));
+      case 'admin.importarPersonas': return sinCorreo(adminImportarPersonas(ctx, u, d));
+      case 'admin.importarCatalogo': return sinCorreo(adminImportarCatalogo(ctx, u, d));
       case 'admin.crear': return sinCorreo(adminCrear(ctx, u, d));
       case 'admin.cargoHabilidad': return sinCorreo(adminCargoHabilidad(ctx, u, d));
       case 'admin.par': return sinCorreo(adminPar(ctx, u, d));
@@ -1600,6 +1602,221 @@ function adminActualizar(ctx: Contexto, u: Usuario, d: { [k: string]: unknown })
   }
   if (admin !== null) n += Number(adminAdministrador(ctx, u, { personaId: id, activo: admin, motivo }).cambios);
   return { ok: true, cambios: n };
+}
+
+/* -------------------------------------------------------------------------
+   Importar desde Excel: personas, y el catálogo de un área nueva
+   -------------------------------------------------------------------------
+   El portal lee el archivo en el navegador y manda solo las filas. Todo o
+   nada: se valida el archivo entero antes de escribir, y si una fila tiene
+   un error no se guarda ninguna (la ejecución descarta lo anotado). Cada
+   alta y cada cambio queda en la auditoría como si se hubiera hecho a mano.
+   ------------------------------------------------------------------------- */
+
+const MAX_FILAS_IMPORTAR = 500;
+
+/** Para comparar nombres: sin tildes, sin mayúsculas, espacios simples. */
+function clave(v: unknown): string {
+  return texto(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function filasDe(v: unknown, que: string): { [k: string]: unknown }[] {
+  if (!Array.isArray(v)) fallar('datos', `Faltan ${que}.`);
+  const lista = v as { [k: string]: unknown }[];
+  if (lista.length > MAX_FILAS_IMPORTAR) fallar('datos', `Son ${lista.length} filas de ${que}; el máximo por archivo es ${MAX_FILAS_IMPORTAR}.`);
+  return lista;
+}
+
+function fallarConLista(errores: string[]): void {
+  if (!errores.length) return;
+  const mas = errores.length > 12 ? ` Y ${errores.length - 12} más.` : '';
+  fallar('datos', `No se cargó nada. Corrige el archivo: ${errores.slice(0, 12).join(' ')}${mas}`);
+}
+
+/** El cargo por id o por nombre; si el nombre se repite en varias áreas, el del área indicada. */
+function cargoPorNombre(ctx: Contexto, valor: string, area: string): Fila | null {
+  const cargos = ctx.filas('Cargos');
+  const porId = cargos.find((c) => texto(c.id) === valor);
+  if (porId) return porId;
+  const k = clave(valor);
+  const iguales = cargos.filter((c) => clave(c.nombre) === k);
+  if (iguales.length <= 1) return iguales[0] ?? null;
+  return iguales.find((c) => clave(c.area) === clave(area)) ?? null;
+}
+
+/**
+ * Personas: {filas: [{nombre, correo, cargo, area, lider}]}. `cargo` es el
+ * nombre (o id) de un cargo que ya existe; `lider` es el correo del líder,
+ * que puede venir en el mismo archivo. Si el correo ya existe, se actualiza.
+ */
+function adminImportarPersonas(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const filas = filasDe(d.filas, 'personas');
+  if (!filas.length) fallar('datos', 'El archivo no trae personas.');
+  const motivo = recortar(d.motivo, 500) || 'Importación de personas desde Excel';
+  const errores: string[] = [];
+  const vistos: { [correo: string]: number } = {};
+  const listas: { n: number; nombre: string; correo: string; cargoId: string; area: string; lider: string }[] = [];
+
+  for (let i = 0; i < filas.length; i += 1) {
+    const f = filas[i];
+    const n = i + 2;   // la fila 1 del Excel es la cabecera
+    const nombre = recortar(f.nombre, 300);
+    const correo = normalizarCorreo(f.correo);
+    const cargoTexto = recortar(f.cargo, 300);
+    const lider = normalizarCorreo(f.lider);
+    let area = recortar(f.area, 80);
+    if (!nombre) errores.push(`Fila ${n}: falta el nombre.`);
+    if (!correo) { errores.push(`Fila ${n}: falta el correo.`); continue; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) { errores.push(`Fila ${n}: el correo «${texto(f.correo)}» no es válido.`); continue; }
+    if (vistos[correo]) { errores.push(`Fila ${n}: el correo ${correo} ya está en la fila ${vistos[correo]}.`); continue; }
+    vistos[correo] = n;
+    let cargoId = '';
+    if (cargoTexto) {
+      const c = cargoPorNombre(ctx, cargoTexto, area);
+      if (!c) errores.push(`Fila ${n}: no existe el cargo «${cargoTexto}».`);
+      else { cargoId = texto(c.id); if (!area) area = texto(c.area); }
+    }
+    if (lider && lider === correo) errores.push(`Fila ${n}: una persona no puede ser su propia líder.`);
+    listas.push({ n, nombre, correo, cargoId, area, lider });
+  }
+  for (let i = 0; i < listas.length; i += 1) {
+    const l = listas[i];
+    if (!l.lider || vistos[l.lider]) continue;
+    const existente = personaPorCorreo(ctx, l.lider);
+    if (!existente) errores.push(`Fila ${l.n}: el líder ${l.lider} no está en el archivo ni en el portal.`);
+    else if (!verdadero(existente.activo)) errores.push(`Fila ${l.n}: el líder ${l.lider} está inactivo.`);
+  }
+  fallarConLista(errores);
+
+  // Primero todas las personas, sin líder: así un líder del mismo archivo ya existe al asignarlo.
+  let creadas = 0;
+  let actualizadas = 0;
+  for (let i = 0; i < listas.length; i += 1) {
+    const l = listas[i];
+    const existente = personaPorCorreo(ctx, l.correo);
+    if (!existente) {
+      const valores: { [k: string]: unknown } = { nombre: l.nombre, correo: l.correo, area: l.area, cargo_id: l.cargoId };
+      adminCrear(ctx, u, { entidad: 'persona', valores });
+      creadas += 1;
+      continue;
+    }
+    const cambios: { [k: string]: unknown } = {};
+    if (l.nombre && l.nombre !== texto(existente.nombre)) cambios.nombre = l.nombre;
+    if (l.area && l.area !== texto(existente.area)) cambios.area = l.area;
+    if (l.cargoId && l.cargoId !== texto(existente.cargo_id)) cambios.cargo_id = l.cargoId;
+    if (!verdadero(existente.activo)) cambios.activo = true;
+    if (Object.keys(cambios).length) {
+      adminActualizar(ctx, u, { entidad: 'persona', id: texto(existente.id), cambios, motivo });
+      actualizadas += 1;
+    }
+  }
+  let lideres = 0;
+  for (let i = 0; i < listas.length; i += 1) {
+    const l = listas[i];
+    if (!l.lider) continue;
+    const p = personaPorCorreo(ctx, l.correo) as Fila;
+    const jefe = personaPorCorreo(ctx, l.lider) as Fila;
+    if (texto(p.lider_id) === texto(jefe.id)) continue;
+    adminActualizar(ctx, u, { entidad: 'persona', id: texto(p.id), cambios: { lider_id: texto(jefe.id) }, motivo });
+    lideres += 1;
+  }
+  const sinCambios = listas.length - creadas - actualizadas;
+  return { ok: true, creadas, actualizadas, lideres, sinCambios };
+}
+
+/**
+ * Catálogo de un área: {area, habilidades: [{nombre, tipo, descripcion,
+ * nivel_basico..nivel_experto}], cargos: [{cargo, habilidad, nivel}]}.
+ * Las funciones quedan del área. Una hard o soft skill que ya existe con el
+ * mismo nombre se reutiliza; una función solo si ya es de esta área.
+ */
+function adminImportarCatalogo(ctx: Contexto, u: Usuario, d: { [k: string]: unknown }): Respuesta {
+  const area = recortar(d.area, 80);
+  if (!area) fallar('datos', 'Falta el área del catálogo.');
+  const habilidades = filasDe(d.habilidades, 'habilidades');
+  const asignaciones = filasDe(d.cargos, 'cargos');
+  if (!asignaciones.length) fallar('datos', 'El archivo no trae cargos.');
+  const motivo = recortar(d.motivo, 500) || `Catálogo de ${area} desde Excel`;
+  const errores: string[] = [];
+  const catalogo = ctx.filas('Habilidades');
+
+  // Habilidades: las del archivo, y si no, las que ya existen.
+  const delArchivo: { [k: string]: { [k: string]: unknown } } = {};
+  for (let i = 0; i < habilidades.length; i += 1) {
+    const h = habilidades[i];
+    const n = i + 2;
+    const k = clave(h.nombre);
+    if (!k) { errores.push(`Habilidades, fila ${n}: falta el nombre.`); continue; }
+    if (TIPOS.indexOf(texto(h.tipo)) < 0) errores.push(`Habilidades, fila ${n}: la categoría de «${texto(h.nombre)}» debe ser Función, Hard Skill o Soft Skill.`);
+    if (delArchivo[k]) errores.push(`Habilidades, fila ${n}: «${texto(h.nombre)}» está repetida.`);
+    delArchivo[k] = h;
+  }
+  const existente = (k: string, tipo: string): Fila | null => catalogo.find((h) => clave(h.nombre) === k
+    && (!tipo || texto(h.tipo) === tipo)
+    && (texto(h.tipo) !== 'Funcion' || clave(h.departamento) === clave(area))) ?? null;
+
+  const cargosVistos: { [k: string]: boolean } = {};
+  const parVisto: { [k: string]: number } = {};
+  for (let i = 0; i < asignaciones.length; i += 1) {
+    const a = asignaciones[i];
+    const n = i + 2;
+    const kc = clave(a.cargo);
+    const kh = clave(a.habilidad);
+    if (!kc) { errores.push(`Cargos, fila ${n}: falta el cargo.`); continue; }
+    cargosVistos[kc] = true;
+    if (!kh) { errores.push(`Cargos, fila ${n}: falta la habilidad.`); continue; }
+    if (NIVELES.indexOf(texto(a.nivel)) < 0) errores.push(`Cargos, fila ${n}: el nivel debe ser Básico, Intermedio, Avanzado o Experto.`);
+    if (!delArchivo[kh] && !existente(kh, '')) errores.push(`Cargos, fila ${n}: «${texto(a.habilidad)}» no está en la hoja Habilidades ni en el catálogo de ${area}.`);
+    const par = `${kc}|${kh}`;
+    if (parVisto[par]) errores.push(`Cargos, fila ${n}: «${texto(a.habilidad)}» ya está para ese cargo en la fila ${parVisto[par]}.`);
+    parVisto[par] = n;
+  }
+  fallarConLista(errores);
+
+  // Altas de habilidades.
+  const idPorClave: { [k: string]: string } = {};
+  let habCreadas = 0;
+  let habReutilizadas = 0;
+  const claves = Object.keys(delArchivo);
+  for (let i = 0; i < claves.length; i += 1) {
+    const h = delArchivo[claves[i]];
+    const tipo = texto(h.tipo);
+    const ya = existente(claves[i], tipo);
+    if (ya) { idPorClave[claves[i]] = texto(ya.id); habReutilizadas += 1; continue; }
+    const valores: { [k: string]: unknown } = {
+      nombre: recortar(h.nombre, 300), tipo, departamento: area, descripcion: texto(h.descripcion),
+      nivel_basico: texto(h.nivel_basico), nivel_intermedio: texto(h.nivel_intermedio),
+      nivel_avanzado: texto(h.nivel_avanzado), nivel_experto: texto(h.nivel_experto),
+    };
+    const r = adminCrear(ctx, u, { entidad: 'habilidad', valores });
+    idPorClave[claves[i]] = texto(r.id);
+    habCreadas += 1;
+  }
+
+  // Cargos del área: se reutiliza el que ya existe con ese nombre en el área.
+  const cargoPorClave: { [k: string]: string } = {};
+  let cargosCreados = 0;
+  const nombresCargo = Object.keys(cargosVistos);
+  for (let i = 0; i < asignaciones.length; i += 1) {
+    const kc = clave(asignaciones[i].cargo);
+    if (cargoPorClave[kc]) continue;
+    const ya = ctx.filas('Cargos').find((c) => clave(c.nombre) === kc && clave(c.area) === clave(area));
+    if (ya) { cargoPorClave[kc] = texto(ya.id); continue; }
+    const valores: { [k: string]: unknown } = { nombre: recortar(asignaciones[i].cargo, 300), area };
+    const r = adminCrear(ctx, u, { entidad: 'cargo', valores });
+    cargoPorClave[kc] = texto(r.id);
+    cargosCreados += 1;
+  }
+
+  let niveles = 0;
+  for (let i = 0; i < asignaciones.length; i += 1) {
+    const a = asignaciones[i];
+    const kh = clave(a.habilidad);
+    const skillId = idPorClave[kh] || texto((existente(kh, '') as Fila).id);
+    niveles += nivelEsperado(ctx, u, cargoPorClave[clave(a.cargo)], skillId, texto(a.nivel), motivo);
+  }
+  const cargosTotal = nombresCargo.length;
+  return { ok: true, habCreadas, habReutilizadas, cargosCreados, cargosTotal, niveles };
 }
 
 /* -------------------------------------------------------------------------

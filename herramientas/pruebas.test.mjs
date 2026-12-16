@@ -786,3 +786,74 @@ test('fórmulas: solo el admin, validadas, con motivo, auditadas y la nota baja 
   assert.equal(r('inicio', {}, admin).modelo.nota_con_comentario, 3);
   assert.equal(r('guardarEvaluacion', { evaluadoId: 'marcela-duarte', respuestas: { [sid]: 2.7 } }, lider).error.codigo, 'comentario');
 });
+
+test('importar personas: crea, actualiza, asigna líderes del mismo archivo y no guarda nada si una fila falla', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const d0 = r('inicio', {}, admin);
+  const cargo = d0.cargos.find((c) => c.area);
+  const existente = d0.personas.find((p) => p.correo && p.id !== 'fabian-otero' && p.activo !== false);
+  const filas = [
+    { nombre: 'Líder Importada', correo: 'lider.importada@example.com', cargo: cargo.nombre, area: '', lider: '' },
+    { nombre: 'Persona Importada', correo: 'persona.importada@example.com', cargo: cargo.nombre.toUpperCase(), area: 'Área Nueva', lider: 'LIDER.importada@example.com' },
+    { nombre: existente.nombre, correo: existente.correo, cargo: '', area: 'Área Nueva', lider: 'lider.importada@example.com' },
+  ];
+
+  // Un error en una fila: no se guarda ninguna.
+  const malo = r('admin.importarPersonas', { filas: [...filas, { nombre: 'X', correo: 'no-es-correo', cargo: '', area: '', lider: '' }] }, admin);
+  assert.equal(malo.ok, false);
+  assert.match(malo.error.mensaje, /Fila 5/);
+  assert.ok(!r('inicio', {}, admin).personas.some((p) => p.correo === 'lider.importada@example.com'));
+  assert.match(r('admin.importarPersonas', { filas: [{ nombre: 'Y', correo: 'y@example.com', cargo: 'No existe', area: '', lider: '' }] }, admin).error.mensaje, /no existe el cargo/);
+  assert.match(r('admin.importarPersonas', { filas: [{ nombre: 'Y', correo: 'y@example.com', cargo: '', area: '', lider: 'nadie@example.com' }] }, admin).error.mensaje, /no está en el archivo ni en el portal/);
+
+  const ok = r('admin.importarPersonas', { filas }, admin);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual([ok.creadas, ok.actualizadas, ok.lideres], [2, 1, 2]);
+  const d = r('inicio', {}, admin);
+  const lider = d.personas.find((p) => p.correo === 'lider.importada@example.com');
+  const nueva = d.personas.find((p) => p.correo === 'persona.importada@example.com');
+  assert.equal(lider.area, cargo.area, 'sin área toma la del cargo');
+  assert.deepEqual([nueva.cargo_id, nueva.area, nueva.lider_id], [cargo.id, 'Área Nueva', lider.id]);
+  assert.equal(d.personas.find((p) => p.id === existente.id).lider_id, lider.id);
+
+  // Volver a importar lo mismo no cambia nada.
+  const otra = r('admin.importarPersonas', { filas }, admin);
+  assert.deepEqual([otra.creadas, otra.actualizadas, otra.lideres, otra.sinCambios], [0, 0, 0, 3]);
+});
+
+test('importar catálogo de un área nueva: funciones del área, skills reutilizadas y niveles por cargo', () => {
+  const admin = entrarComo('fabian.otero@example.com');
+  const d0 = r('inicio', {}, admin);
+  const soft = d0.catalogo.find((h) => h.tipo === 'Soft Skill');
+  const funcionAjena = d0.catalogo.find((h) => h.tipo === 'Funcion');
+  const habilidades = [
+    { nombre: 'Atención de turnos', tipo: 'Funcion', descripcion: 'Cubre los turnos del área.', nivel_basico: 'Con ayuda', nivel_intermedio: 'Solo', nivel_avanzado: 'Enseña', nivel_experto: 'Diseña' },
+    { nombre: soft.nombre, tipo: 'Soft Skill', descripcion: '', nivel_basico: '', nivel_intermedio: '', nivel_avanzado: '', nivel_experto: '' },
+  ];
+  const cargos = [
+    { cargo: 'Analista de Turnos', habilidad: 'atencion de turnos', nivel: 'Intermediate' },
+    { cargo: 'Analista de Turnos', habilidad: soft.nombre, nivel: 'Basic' },
+    { cargo: 'Líder de Turnos', habilidad: 'Atención de turnos', nivel: 'Expert' },
+  ];
+  // Una función de otra área no se puede usar sin traerla al archivo.
+  const malo = r('admin.importarCatalogo', { area: 'Operaciones', habilidades, cargos: [...cargos, { cargo: 'Líder de Turnos', habilidad: funcionAjena.nombre, nivel: 'Basic' }] }, admin);
+  assert.equal(malo.ok, false);
+  assert.match(malo.error.mensaje, /Cargos, fila 5/);
+  assert.ok(!r('inicio', {}, admin).cargos.some((c) => c.area === 'Operaciones'));
+
+  const ok = r('admin.importarCatalogo', { area: 'Operaciones', habilidades, cargos }, admin);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.deepEqual([ok.habCreadas, ok.habReutilizadas, ok.cargosCreados, ok.niveles], [1, 1, 2, 3]);
+  const d = r('inicio', {}, admin);
+  const funcion = d.catalogo.find((h) => h.nombre === 'Atención de turnos');
+  assert.equal(funcion.departamento, 'Operaciones');
+  const analista = d.cargos.find((c) => c.nombre === 'Analista de Turnos');
+  assert.equal(analista.area, 'Operaciones');
+  assert.deepEqual(analista.habilidades.map((h) => [h.skill_id, h.nivel_esperado]).sort(),
+    [[funcion.id, 'Intermediate'], [soft.id, 'Basic']].sort());
+  assert.ok(d.areas_con_cargos.includes('Operaciones'));
+
+  // Reimportar no duplica: reutiliza la función y los cargos.
+  const otra = r('admin.importarCatalogo', { area: 'Operaciones', habilidades, cargos }, admin);
+  assert.deepEqual([otra.habCreadas, otra.cargosCreados, otra.niveles], [0, 0, 0]);
+});
