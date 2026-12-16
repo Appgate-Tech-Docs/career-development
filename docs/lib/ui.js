@@ -182,6 +182,7 @@ export const PASOS = {
   esperando: { estado: 'Esperando la autoevaluación o al par', tono: 'neutral', accion: 'Ver', ruta: rutaPersona, listo: true },
   aprobar: { estado: 'Lista para aprobar', tono: 'info', accion: 'Revisar y aprobar', ruta: rutaPersona },
   plan: { estado: 'Falta el plan', tono: 'warning', accion: 'Armar plan', ruta: (id) => `#/plan/${id}` },
+  'completar-plan': { estado: 'Plan incompleto', tono: 'warning', accion: 'Completar plan', ruta: (id) => `#/plan/${id}` },
   aprobada: { estado: 'Aprobada', tono: 'success', accion: 'Ver', ruta: rutaPersona, listo: true },
 };
 
@@ -194,7 +195,7 @@ export function pasoDef(paso, abierta = true) {
   const d = PASOS[paso] ?? PASOS.aprobada;
   if (abierta || d.listo) return d;
   // Aprobada sin plan y la ronda ya cerró: lo que queda es «aprobada».
-  return paso === 'plan' ? PASOS.aprobada : PASO_RONDA_CERRADA;
+  return paso === 'plan' || paso === 'completar-plan' ? PASOS.aprobada : PASO_RONDA_CERRADA;
 }
 
 /** True si el paso pide algo del líder ahora mismo. */

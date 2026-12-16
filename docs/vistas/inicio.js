@@ -42,8 +42,8 @@ export function vistaInicio({ sesion }) {
 
       ${!abierta && ronda() ? bloqueRondaCerrada(p) : ''}
       ${auto && auto.estado !== 'enviada' ? bloqueAutoevaluacion(p, auto) : ''}
-      ${esLider ? bloqueEquipo(p.id, { primaria: primaria === 'equipo', abierta }) : ''}
-      ${bloquePares(p, tareas, abierta)}
+      ${esLider ? bloqueEquipo(p.id, { primaria: primaria === 'equipo' }) : ''}
+      ${bloquePares(p, tareas)}
       ${p.cargo_id ? bloquePerfil(p.id, auto, { primaria: !primaria && !tareas.length }) : ''}
       ${esAdmin ? bloqueAdmin() : ''}
       ${sinNada(p, { esLider, esAdmin, tareas }) ? bloqueSinCargo() : ''}
@@ -95,7 +95,7 @@ function bloqueAutoevaluacion(p, auto) {
 // evaluación y la acción que toca. Lo terminado no desaparece: se ve como
 // terminado, que es como se sabe cuánto falta. Los textos de cada paso son
 // los mismos de Mi equipo (PASOS en lib/ui.js).
-function bloqueEquipo(liderId, { primaria, abierta }) {
+function bloqueEquipo(liderId, { primaria }) {
   const gente = reportesDirectos(liderId).filter((x) => x.cargo_id);
   if (!gente.length) {
     return `
@@ -106,10 +106,11 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
   }
   const filas = gente.map((x) => {
     const { paso, pr } = pasoDelLider(x.id);
-    return { p: x, paso, aprobada: Boolean(pr?.aprobada) };
+    // Cada persona sigue la ronda de su área, no la de su líder.
+    return { p: x, paso, aprobada: Boolean(pr?.aprobada), abierta: abiertaPara(x.id) };
   });
   const aprobadas = filas.filter((f) => f.aprobada).length;
-  const primeraFalta = filas.find((f) => pasoPendiente(f.paso, abierta));
+  const primeraFalta = filas.find((f) => pasoPendiente(f.paso, f.abierta));
 
   return `
     <section class="section" aria-labelledby="t-eq">
@@ -127,7 +128,7 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
               <span class="text-sm text-muted">${esc(cargo(f.p.cargo_id)?.nombre ?? '')}</span>
             </span>
             ${pasoTareaHtml({
-              paso: f.paso, id: f.p.id, nombre: f.p.nombre, abierta, primaria: primaria && f === primeraFalta,
+              paso: f.paso, id: f.p.id, nombre: f.p.nombre, abierta: f.abierta, primaria: primaria && f === primeraFalta,
             })}
           </li>`).join('')}
       </ul>
@@ -141,11 +142,11 @@ function bloqueEquipo(liderId, { primaria, abierta }) {
 // fila no había por dónde volver a abrirlas. El par no sabe si el líder ya
 // aprobó (eso no se le cuenta); si lo hizo, el servidor rechaza el cambio con
 // un mensaje claro.
-function bloquePares(p, tareas, abierta) {
+function bloquePares(p, tareas) {
   const faltan = tareas.filter((t) => t.tipo === 'par').length;
-  const pares = abierta
-    ? (p.evalua_como_par ?? []).map((id) => persona(id)).filter((x) => x?.cargo_id)
-    : [];
+  // Cada evaluación sigue la ronda del área de la persona evaluada.
+  const pares = (p.evalua_como_par ?? []).map((id) => persona(id))
+    .filter((x) => x?.cargo_id && abiertaPara(x.id));
   if (!pares.length) return '';
   return `
     <section class="section" aria-labelledby="t-pares">

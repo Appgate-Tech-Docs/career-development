@@ -666,9 +666,14 @@ export function pasoDelLider(personaId) {
   const pr = progresoDe(personaId);
   const niveladas = Object.keys(nivelacionDe(personaId)).length;
   if (!total) return { paso: 'sin-cargo' };
-  // Aprobada no es el final: sin prioridades en el plan, lo que toca es armarlo.
+  // Aprobada no es el final: sin prioridades en el plan, lo que toca es armarlo;
+  // con alguna categoría sin su prioridad mínima, completarlo (la misma regla
+  // que el detalle de la persona y la pantalla del plan).
   // Quien mire si está aprobada usa `pr.aprobada`, no el nombre del paso.
-  if (pr?.aprobada) return { paso: planDe(personaId).length ? 'aprobada' : 'plan', pr };
+  if (pr?.aprobada) {
+    if (!planDe(personaId).length) return { paso: 'plan', pr };
+    return { paso: categoriasSinPrioridad(personaId).length ? 'completar-plan' : 'aprobada', pr };
+  }
   if (niveladas < total) return { paso: 'nivelar', niveladas, total, pr };
   if (!pr?.par_id) return { paso: 'par', pr };
   if ((pr?.Leader ?? 0) < total) return { paso: 'calificar', pr };
