@@ -19,6 +19,8 @@ declare namespace ExcelScript {
     /** -1 la agrega al final; sin valores, queda vacía. */
     addColumn(index?: number, values?: (string | number | boolean)[] | null, name?: string): void;
     setName(name: string): void;
+    /** Borra `count` filas desde `index` (0 = la primera fila de datos). Lo usa limpiar-pruebas.ts. */
+    deleteRowsAt(index: number, count?: number): void;
   }
   interface Worksheet {
     getRangeByIndexes(startRow: number, startColumn: number, rowCount: number, columnCount: number): Range;
