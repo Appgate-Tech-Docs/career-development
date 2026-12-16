@@ -1470,7 +1470,7 @@ export const ACCIONES = {
   'ia.solicitud': 'Pidió una sugerencia a la IA', 'ia.sugerencia': 'Recibió la sugerencia de la IA',
 };
 const CUALQUIER = {
-  persona: 'Cualquier persona', equipo: 'Cualquier equipo', cargo: 'Cualquier cargo',
+  persona: 'Cualquier persona', cargo: 'Cualquier cargo',
   habilidad: 'Cualquier habilidad', plan: 'Cualquier plan', config: 'Cualquier ajuste', modelo: 'Cualquier fórmula',
 };
 const ENTIDADES = { persona: 'Persona', equipo: 'Equipo', cargo: 'Cargo', habilidad: 'Habilidad', plan: 'Plan', config: 'Ajuste', modelo: 'Fórmula' };
