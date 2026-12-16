@@ -857,6 +857,10 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   if (misPares.size) roles.push('par');
   if (admin) roles.push('admin');
 
+  // Antes del objeto y no dentro: Excel vuelve asíncrona esta función por su
+  // cuenta, y una llamada escrita dentro del objeto de respuesta llegaba con
+  // el valor de otra (16-12-2026: primero las filas de Cargos, después []).
+  const calendarioPropio = calendarioDeRonda(ctx);
   const respuesta: Respuesta = {
     ok: true,
     usuario: {
@@ -869,15 +873,7 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
       inicio: texto(ctx.config('ronda_inicio', '')),
       cierre: texto(ctx.config('ronda_cierre', '')),
       abierta: verdadero(ctx.config('ronda_abierta', true)),
-      // Solo las áreas con calendario propio; el portal completa el resto con
-      // la ronda general. Armado en línea, como areas_con_cargos: dentro de
-      // Excel, calendarioAreas() devolvía las filas de Cargos (16-12-2026).
-      calendario: ctx.filas('RondaAreas')
-        .filter((x) => texto(x.ronda_id) === ronda && texto(x.area) !== '')
-        .map((x) => ({
-          area: texto(x.area), inicio: texto(x.inicio), cierre: texto(x.cierre),
-          estado: texto(x.abierta) === '' ? '' : verdadero(x.abierta) ? 'abierta' : 'cerrada',
-        })),
+      calendario: calendarioPropio,
     },
     modelo,
     catalogo,
@@ -893,13 +889,6 @@ function inicio(ctx: Contexto, u: Usuario): Respuesta {
   // Sugerencias de la IA: las genera n8n por su cuenta y quedan en el libro.
   // Solo las ve quien arma el plan (el líder de la persona) y la
   // administración. La persona no, ni con la evaluación aprobada.
-  // Diagnóstico temporal (16-12-2026): qué código ejecuta Excel para el calendario.
-  if (admin) {
-    let prueba = '';
-    try { prueba = JSON.stringify(calendarioAreas(ctx).slice(0, 2)); } catch (e) { prueba = `error: ${String(e)}`; }
-    respuesta.diag_calendario = { fuente: String(calendarioAreas).slice(0, 900), prueba, rda: JSON.stringify(rondaDeArea(ctx, 'Support')) };
-  }
-
   if (misReportes.length || admin) {
     respuesta.ia_activa = iaActiva(ctx);
     respuesta.sugerencias_ia = ctx.filas('SugerenciasIA')
@@ -1030,10 +1019,10 @@ function rondaDeArea(ctx: Contexto, area: string): RondaDeArea {
   const estado = f ? texto(f.abierta) : '';
   return {
     area,
-    inicio: (f && texto(f.inicio)) || texto(ctx.config('ronda_inicio', '')),
-    cierre: (f && texto(f.cierre)) || texto(ctx.config('ronda_cierre', '')),
+    inicio: (f && fechaIso(f.inicio)) || fechaIso(ctx.config('ronda_inicio', '')),
+    cierre: (f && fechaIso(f.cierre)) || fechaIso(ctx.config('ronda_cierre', '')),
     abierta: estado === '' ? verdadero(ctx.config('ronda_abierta', true)) : verdadero(f ? f.abierta : false),
-    propia: Boolean(f && (texto(f.inicio) || texto(f.cierre) || estado !== '')),
+    propia: Boolean(f && (fechaIso(f.inicio) || fechaIso(f.cierre) || estado !== '')),
     estado: estado === '' ? '' : verdadero(f ? f.abierta : false) ? 'abierta' : 'cerrada',
   };
 }
@@ -1043,25 +1032,33 @@ function rondaAbiertaPara(ctx: Contexto, personaId: string): boolean {
   return rondaDeArea(ctx, p ? areaDe(ctx, p) : '').abierta;
 }
 
-/** Todas las áreas que existen (de personas, cargos y del calendario), con su ronda efectiva. */
-function calendarioAreas(ctx: Contexto): RondaDeArea[] {
-  // Sin Set ni Array.from: dentro de Excel esta combinación devolvió filas de
-  // Cargos en lugar de las áreas (16-12-2026). Un objeto y bucles simples.
-  const vistas: { [area: string]: boolean } = {};
-  const nombres: string[] = [];
-  const sumar = (a: string): void => { if (a && !vistas[a]) { vistas[a] = true; nombres.push(a); } };
-  const personas = ctx.filas('Personas');
-  for (let i = 0; i < personas.length; i += 1) sumar(areaDe(ctx, personas[i]));
-  const cargos = ctx.filas('Cargos');
-  for (let i = 0; i < cargos.length; i += 1) sumar(texto(cargos[i].area));
+/** Las áreas con fechas o estado propios en la ronda actual. El portal completa las demás con la general. */
+function calendarioDeRonda(ctx: Contexto): { area: string; inicio: string; cierre: string; estado: string }[] {
   const ronda = rondaActiva(ctx);
-  let calendario: Fila[] = [];
-  try { calendario = ctx.filas('RondaAreas'); } catch (e) { calendario = []; }
-  for (let i = 0; i < calendario.length; i += 1) if (texto(calendario[i].ronda_id) === ronda) sumar(texto(calendario[i].area));
-  nombres.sort();
-  const salida: RondaDeArea[] = [];
-  for (let i = 0; i < nombres.length; i += 1) salida.push(rondaDeArea(ctx, nombres[i]));
+  let filas: Fila[] = [];
+  try { filas = ctx.filas('RondaAreas'); } catch (e) { filas = []; }
+  const salida: { area: string; inicio: string; cierre: string; estado: string }[] = [];
+  for (let i = 0; i < filas.length; i += 1) {
+    const x = filas[i];
+    if (texto(x.ronda_id) !== ronda || texto(x.area) === '') continue;
+    const estado = texto(x.abierta) === '' ? '' : verdadero(x.abierta) ? 'abierta' : 'cerrada';
+    salida.push({ area: texto(x.area), inicio: fechaIso(x.inicio), cierre: fechaIso(x.cierre), estado });
+  }
   return salida;
+}
+
+/**
+ * Excel convierte en fecha lo que se escribe como 2027-01-05 y lo devuelve
+ * como número de serie (46392). Se vuelve a AAAA-MM-DD al leer.
+ */
+function fechaIso(v: Valor): string {
+  const t = texto(v);
+  if (!t) return '';
+  const n = Number(t);
+  if (/^\d+(\.\d+)?$/.test(t) && n > 20000 && n < 80000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000).toISOString().slice(0, 10);
+  }
+  return t;
 }
 
 const FECHA_ISO = /^\d{4}-\d{2}-\d{2}$/;
