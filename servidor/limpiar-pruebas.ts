@@ -618,12 +618,12 @@ function main(workbook: ExcelScript.Workbook): string {
     if (borrar) {
       for (let k = 0; k < ajustar.length; k += 1) {
         const i = ajustar[k];
-        ponerCelda(personas, i, 'lider_id', '');
-        ponerCelda(personas, i, 'equipo_id', '');
-        ponerCelda(personas, i, 'activo', true);
-        if (cCargo >= 0 && !cargosV6[String(personas.filas[i][cCargo])]) ponerCelda(personas, i, 'cargo_id', '');
+        ponerCelda(workbook, personas, i, 'lider_id', '');
+        ponerCelda(workbook, personas, i, 'equipo_id', '');
+        ponerCelda(workbook, personas, i, 'activo', true);
+        if (cCargo >= 0 && !cargosV6[String(personas.filas[i][cCargo])]) ponerCelda(workbook, personas, i, 'cargo_id', '');
       }
-      borrarIndices(personas.tabla, borrarFilas);
+      borrarIndices(workbook, 'Personas', borrarFilas);
     }
   }
 
@@ -632,7 +632,7 @@ function main(workbook: ExcelScript.Workbook): string {
     const datos = leer(workbook, VACIAR[t]);
     if (!datos) { salida.push(VACIAR[t] + ': no existe (nada que hacer).'); continue; }
     salida.push(VACIAR[t] + ': se borran ' + datos.filas.length + ' filas.');
-    if (borrar && datos.filas.length) datos.tabla.deleteRowsAt(0, datos.filas.length);
+    if (borrar && datos.filas.length) borrarIndices(workbook, VACIAR[t], rango(datos.filas.length));
   }
 
   /* ---- Catálogo: cargos y habilidades fuera del V6 ---- */
@@ -651,7 +651,7 @@ function main(workbook: ExcelScript.Workbook): string {
       salida.push('  Cargo fuera del V6: ' + String(cargos.filas[i][cNombre]) + ' (área ' + String(cargos.filas[i][cArea]) + ')');
     }
     salida.push('Cargos: se borran ' + filas.length + ' que no son del modelo V6.');
-    if (borrar) borrarIndices(cargos.tabla, filas);
+    if (borrar) borrarIndices(workbook, 'Cargos', filas);
   }
 
   const habilidades = leer(workbook, 'Habilidades');
@@ -672,7 +672,7 @@ function main(workbook: ExcelScript.Workbook): string {
     const areas = Object.keys(porArea);
     for (let a = 0; a < areas.length; a += 1) salida.push('  Habilidades fuera del V6 en ' + areas[a] + ': ' + porArea[areas[a]]);
     salida.push('Habilidades: se borran ' + filas.length + ' que no son del modelo V6.');
-    if (borrar) borrarIndices(habilidades.tabla, filas);
+    if (borrar) borrarIndices(workbook, 'Habilidades', filas);
   }
 
   const niveles = leer(workbook, 'CargoHabilidades');
@@ -699,7 +699,7 @@ function main(workbook: ExcelScript.Workbook): string {
     for (let k = 0; k < paresV6.length; k += 1) if (!vistos[paresV6[k]]) faltan += 1;
     salida.push('Niveles esperados: se borran ' + filas.length + ' de cargos o habilidades fuera del V6.');
     salida.push('  En cargos del V6 (no se tocan): ' + distintos + ' con otro nivel, ' + agregados + ' agregados y ' + faltan + ' quitados respecto al V6.');
-    if (borrar) borrarIndices(niveles.tabla, filas);
+    if (borrar) borrarIndices(workbook, 'CargoHabilidades', filas);
   }
 
   /* ---- Auditoría: una fila que marca la limpieza ---- */
@@ -722,7 +722,7 @@ function main(workbook: ExcelScript.Workbook): string {
 /* ---- Ayudas ---- */
 
 interface Datos {
-  tabla: ExcelScript.Table;
+  nombre: string;
   columnas: string[];
   filas: (string | number | boolean)[][];
 }
@@ -733,12 +733,18 @@ function leer(workbook: ExcelScript.Workbook, nombre: string): Datos | null {
   const columnas = tabla.getHeaderRowRange().getValues()[0].map((c) => String(c));
   const n = tabla.getRowCount();
   const filas = n > 0 ? tabla.getRangeBetweenHeaderAndTotal().getValues() : [];
-  const datos: Datos = { tabla: tabla, columnas: columnas, filas: filas };
+  const datos: Datos = { nombre: nombre, columnas: columnas, filas: filas };
   return datos;
 }
 
-/** Borra filas por índice, de abajo hacia arriba y en bloques seguidos. */
-function borrarIndices(tabla: ExcelScript.Table, indices: number[]): void {
+/**
+ * Borra filas por índice, de abajo hacia arriba y en bloques seguidos.
+ * La tabla se busca por nombre aquí mismo: Office Scripts no deja pasar ni
+ * guardar objetos de Excel (tablas, rangos) entre funciones u objetos.
+ */
+function borrarIndices(workbook: ExcelScript.Workbook, nombre: string, indices: number[]): void {
+  const tabla = workbook.getTable(nombre);
+  if (!tabla) return;
   const orden = indices.slice().sort((a, b) => a - b);
   let fin = orden.length - 1;
   while (fin >= 0) {
@@ -749,10 +755,17 @@ function borrarIndices(tabla: ExcelScript.Table, indices: number[]): void {
   }
 }
 
-function ponerCelda(datos: Datos, fila: number, columna: string, valor: string | boolean): void {
+function ponerCelda(workbook: ExcelScript.Workbook, datos: Datos, fila: number, columna: string, valor: string | boolean): void {
   const c = datos.columnas.indexOf(columna);
-  if (c < 0) return;
-  datos.tabla.getRangeBetweenHeaderAndTotal().getCell(fila, c).setValue(valor);
+  const tabla = workbook.getTable(datos.nombre);
+  if (c < 0 || !tabla) return;
+  tabla.getRangeBetweenHeaderAndTotal().getCell(fila, c).setValue(valor);
+}
+
+function rango(n: number): number[] {
+  const r: number[] = [];
+  for (let i = 0; i < n; i += 1) r.push(i);
+  return r;
 }
 
 function indice(lista: string[]): { [id: string]: boolean } {
