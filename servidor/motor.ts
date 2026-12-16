@@ -1003,7 +1003,7 @@ function areaDe(ctx: Contexto, p: Fila): string {
 
 function filaRondaArea(ctx: Contexto, area: string): Fila | null {
   let filas: Fila[];
-  try { filas = ctx.filas('RondaAreas'); } catch { return null; }
+  try { filas = ctx.filas('RondaAreas'); } catch (e) { return null; }
   const ronda = rondaActiva(ctx);
   return filas.find((x) => texto(x.area) === area && texto(x.ronda_id) === ronda) ?? null;
 }
@@ -1030,11 +1030,23 @@ function rondaAbiertaPara(ctx: Contexto, personaId: string): boolean {
 
 /** Todas las áreas que existen (de personas, cargos y del calendario), con su ronda efectiva. */
 function calendarioAreas(ctx: Contexto): RondaDeArea[] {
-  const areas = new Set<string>();
-  ctx.filas('Personas').forEach((p) => { const a = areaDe(ctx, p); if (a) areas.add(a); });
-  ctx.filas('Cargos').forEach((c) => { if (texto(c.area)) areas.add(texto(c.area)); });
-  try { ctx.filas('RondaAreas').forEach((x) => { if (texto(x.ronda_id) === rondaActiva(ctx) && texto(x.area)) areas.add(texto(x.area)); }); } catch { /* sin tabla */ }
-  return Array.from(areas).sort().map((a) => rondaDeArea(ctx, a));
+  // Sin Set ni Array.from: dentro de Excel esta combinación devolvió filas de
+  // Cargos en lugar de las áreas (16-12-2026). Un objeto y bucles simples.
+  const vistas: { [area: string]: boolean } = {};
+  const nombres: string[] = [];
+  const sumar = (a: string): void => { if (a && !vistas[a]) { vistas[a] = true; nombres.push(a); } };
+  const personas = ctx.filas('Personas');
+  for (let i = 0; i < personas.length; i += 1) sumar(areaDe(ctx, personas[i]));
+  const cargos = ctx.filas('Cargos');
+  for (let i = 0; i < cargos.length; i += 1) sumar(texto(cargos[i].area));
+  const ronda = rondaActiva(ctx);
+  let calendario: Fila[] = [];
+  try { calendario = ctx.filas('RondaAreas'); } catch (e) { calendario = []; }
+  for (let i = 0; i < calendario.length; i += 1) if (texto(calendario[i].ronda_id) === ronda) sumar(texto(calendario[i].area));
+  nombres.sort();
+  const salida: RondaDeArea[] = [];
+  for (let i = 0; i < nombres.length; i += 1) salida.push(rondaDeArea(ctx, nombres[i]));
+  return salida;
 }
 
 const FECHA_ISO = /^\d{4}-\d{2}-\d{2}$/;
